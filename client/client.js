@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
 		var module = { exports: {} };
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-		//#region \0rolldown/runtime.js
+		// \0rolldown/runtime.js
 		var __create = Object.create;
 		var __defProp = Object.defineProperty;
 		var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -12,12 +12,14 @@ window.__ModuleLoader__.load({
 		var __getProtoOf = Object.getPrototypeOf;
 		var __hasOwnProp = Object.prototype.hasOwnProperty;
 		var __copyProps = (to, from, except, desc) => {
-			if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-				key = keys[i];
-				if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-					get: ((k) => from[k]).bind(null, key),
-					enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-				});
+			if (from && typeof from === "object" || typeof from === "function") {
+				for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+					desc = __getOwnPropDesc(from, key);
+					__defProp(to, key, {
+						get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+						enumerable: !desc || desc.enumerable
+					});
+				}
 			}
 			return to;
 		};
@@ -25,10 +27,9 @@ window.__ModuleLoader__.load({
 			value: mod,
 			enumerable: true
 		}) : target, mod));
-		//#endregion
 		let react = require("react");
 		react = __toESM(react, 1);
-		//#region src/client/accent.ts
+		// src/client/accent.ts
 		/**
 		* The accent colour shared by the copylee DSH plugins (docs/ui-spec.md).
 		*
@@ -158,8 +159,7 @@ window.__ModuleLoader__.load({
 				color: "var(--dsw-alias-label-tertiary, #888)"
 			} }, hint ? `${name(accent)} · ${hint}` : name(accent)));
 		}
-		//#endregion
-		//#region src/client/provider-picker.ts
+		// src/client/provider-picker.ts
 		const h$2 = react.createElement;
 		/** Editable provider suggestions, using the same floating menu as proxy modes. */
 		function ProviderPicker({ value, options, disabled, label, placeholder, onChange }) {
@@ -294,8 +294,7 @@ window.__ModuleLoader__.load({
 				title: row.id
 			}, row.name === row.id ? row.id : `${row.name} · ${row.id}`), row.id === value ? h$2("span", { "aria-hidden": true }, "✓") : null))) : null);
 		}
-		//#endregion
-		//#region src/client/select.ts
+		// src/client/select.ts
 		const h$1 = react.createElement;
 		/** Menu appearance and fixed-position behavior follow dsh-free-search. */
 		const selectCss = `
@@ -458,8 +457,7 @@ window.__ModuleLoader__.load({
 				strokeLinejoin: "round"
 			})) : null)))) : null);
 		}
-		//#endregion
-		//#region src/client/locales.ts
+		// src/client/locales.ts
 		/** Settings page copy. */
 		const zh = {
 			nav: "网络代理",
@@ -551,8 +549,7 @@ window.__ModuleLoader__.load({
 			invalid: "Invalid URL: ",
 			unsaved: "Unsaved changes"
 		};
-		//#endregion
-		//#region src/client/nav-icon.ts
+		// src/client/nav-icon.ts
 		/**
 		* Give the "网络代理" row in the DSH settings navigation a network icon
 		* instead of the shell's fallback gear.
@@ -613,8 +610,7 @@ window.__ModuleLoader__.load({
 				document.querySelectorAll(`[${MARKER}]`).forEach((element) => element.removeAttribute(MARKER));
 			};
 		}
-		//#endregion
-		//#region src/proxy-url.ts
+		// src/proxy-url.ts
 		/** Proxy URL validation and credential-safe display. */
 		/** Why a proxy URL was refused, phrased for the user. */
 		var ProxyUrlError = class extends Error {
@@ -647,8 +643,7 @@ window.__ModuleLoader__.load({
 			if (url.pathname !== "" && url.pathname !== "/" || url.search !== "" || url.hash !== "") throw new ProxyUrlError("代理地址不能包含路径、查询参数或片段");
 			return url;
 		}
-		//#endregion
-		//#region src/client/model.ts
+		// src/client/model.ts
 		/** Read a stored (possibly partial or foreign) section into the form. */
 		function draftFrom(value) {
 			const section = isObject(value) ? value : {};
@@ -756,8 +751,7 @@ window.__ModuleLoader__.load({
 		function isObject(value) {
 			return typeof value === "object" && value !== null && !Array.isArray(value);
 		}
-		//#endregion
-		//#region src/client/index.ts
+		// src/client/index.ts
 		/**
 		* Browser half: the "Network proxy" section in Settings. It reads the
 		* plugin's own entry (`dsh-proxy`) through `remote.settings.describe()`,
@@ -1237,7 +1231,6 @@ window.__ModuleLoader__.load({
 				label: () => t("nav")
 			}, () => h(ProxySection, { api })));
 		}
-		//#endregion
 		exports.ENTRY_ID = ENTRY_ID;
 		exports.apply = apply;
 		exports.inject = inject;

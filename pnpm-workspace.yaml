@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/dsh-http-proxy@0.3.0-rc.5'

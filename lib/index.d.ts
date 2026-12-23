@@ -1,6 +1,30 @@
-import Schema from "@deepseek-ai/schemastery";
+/**
+ * @copylee/dsh-proxy — proxy settings for DeepSeek Harness.
+ *
+ * - `global`: one HTTP(S) proxy for every outbound request of the Harness
+ *   (model calls, web search / fetch, HTTP MCP, spawned tools).
+ * - `providers.<id>`: a proxy (or forced direct connection) for one LLM
+ *   provider's model requests, overriding the global route for that provider.
+ *
+ * Both sections are volatile config, edited from the Settings page this
+ * package ships (or `cordis.patch.yml`); changes apply to the next request.
+ *
+ * ```yaml
+ * - id: dsh-proxy
+ *   name: '@copylee/dsh-proxy'
+ *   config:
+ *     global:
+ *       enabled: true
+ *       url: http://127.0.0.1:7890
+ *     providers:
+ *       anthropic: { mode: proxy, url: http://127.0.0.1:7890 }
+ *       deepseek: { mode: direct }
+ * ```
+ *
+ * @module @copylee/dsh-proxy
+ */
 import { Context } from "@deepseek-ai/cordis";
-//#region src/config.d.ts
+import Schema from "@deepseek-ai/schemastery";
 /** Global proxy: every outbound request of the Harness process. */
 interface GlobalProxyConfig {
   enabled: boolean;
@@ -42,53 +66,9 @@ declare const ProviderProxyConfig: Schema<Schemastery.ObjectS<NoInfer<{
   mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
   url: Schema<string, string, "defined">;
 }>>, "plain">;
-export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
-  global: Schema<NoInfer<Schemastery.ObjectS<NoInfer<{
-    enabled: Schema<boolean, boolean, "defined">;
-    mode: Schema<"proxy" | "system", "proxy" | "system", "defined">;
-    url: Schema<string, string, "defined">;
-    noProxy: Schema<string[], string[], "defined">;
-  }>>>, NoInfer<Schemastery.ObjectT<NoInfer<{
-    enabled: Schema<boolean, boolean, "defined">;
-    mode: Schema<"proxy" | "system", "proxy" | "system", "defined">;
-    url: Schema<string, string, "defined">;
-    noProxy: Schema<string[], string[], "defined">;
-  }>>>, "volatile">;
-  providers: Schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<{
-    enabled?: boolean | null | undefined;
-    mode?: "direct" | "proxy" | "system" | null | undefined;
-    url?: string | null | undefined;
-  } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
-    enabled: Schema<boolean, boolean, "defined">;
-    mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
-    url: Schema<string, string, "defined">;
-  }>>, string>>, "volatile-defined">;
-}>>, Schemastery.ObjectT<NoInfer<{
-  global: Schema<NoInfer<Schemastery.ObjectS<NoInfer<{
-    enabled: Schema<boolean, boolean, "defined">;
-    mode: Schema<"proxy" | "system", "proxy" | "system", "defined">;
-    url: Schema<string, string, "defined">;
-    noProxy: Schema<string[], string[], "defined">;
-  }>>>, NoInfer<Schemastery.ObjectT<NoInfer<{
-    enabled: Schema<boolean, boolean, "defined">;
-    mode: Schema<"proxy" | "system", "proxy" | "system", "defined">;
-    url: Schema<string, string, "defined">;
-    noProxy: Schema<string[], string[], "defined">;
-  }>>>, "volatile">;
-  providers: Schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<{
-    enabled?: boolean | null | undefined;
-    mode?: "direct" | "proxy" | "system" | null | undefined;
-    url?: string | null | undefined;
-  } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
-    enabled: Schema<boolean, boolean, "defined">;
-    mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
-    url: Schema<string, string, "defined">;
-  }>>, string>>, "volatile-defined">;
-}>>, "plain">;
+export declare const Config: any;
 /** The parsed plugin config: two live references. */
 export type Config = ReturnType<typeof Config>;
-//#endregion
-//#region src/proxy-url.d.ts
 /** Proxy URL validation and credential-safe display. */
 /** Why a proxy URL was refused, phrased for the user. */
 export declare class ProxyUrlError extends Error {
@@ -112,8 +92,6 @@ export declare function parseProxyUrl(raw: string): URL;
  * @returns `scheme://***@host:port` or `scheme://host:port`.
  */
 export declare function redactProxyUrl(url: URL): string;
-//#endregion
-//#region src/index.d.ts
 export declare const name = "@copylee/dsh-proxy";
 /**
  * How long a replaced provider route stays open. A stream that started on it
@@ -121,5 +99,4 @@ export declare const name = "@copylee/dsh-proxy";
  */
 export declare const RETIRED_ROUTE_GRACE_MS: number;
 export declare function apply(context: Context, config: Config): void;
-//#endregion
 export type { GlobalProxyConfig, ProviderProxyConfig, ProxySettings };
