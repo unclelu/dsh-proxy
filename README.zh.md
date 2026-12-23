@@ -25,7 +25,7 @@ dsh plugin --profile web add @copylee/dsh-proxy
 也可以直接从 GitHub 安装（仓库已提交构建产物，不需要构建脚本或 `allowBuilds`）：
 
 ```sh
-dsh plugin --profile web add github:copylee711/dsh-proxy
+dsh plugin --profile web add github:unclelu/dsh-proxy
 ```
 
 ## 使用

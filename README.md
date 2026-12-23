@@ -25,7 +25,7 @@ Restart `dsh web`, and a **Network proxy** page appears in Settings.
 You can also install straight from GitHub. Built output is committed, so no build script or `allowBuilds` entry is needed:
 
 ```sh
-dsh plugin --profile web add github:copylee711/dsh-proxy
+dsh plugin --profile web add github:unclelu/dsh-proxy
 ```
 
 ## Use

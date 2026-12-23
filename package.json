@@ -13,9 +13,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/copylee711/dsh-proxy.git"
+    "url": "git+https://github.com/unclelu/dsh-proxy.git"
   },
-  "homepage": "https://github.com/copylee711/dsh-proxy#readme",
+  "homepage": "https://github.com/unclelu/dsh-proxy#readme",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
