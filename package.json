@@ -1,6 +1,6 @@
 {
   "name": "@copylee/dsh-proxy",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "DeepSeek Harness 代理插件：在设置中配置全局 HTTP(S) 代理，或为单个 LLM 提供商单独配置代理 / 直连",
   "icon": "assets/icon.svg",
   "keywords": [
@@ -39,7 +39,7 @@
   ],
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": "^0.3.0-rc.5"
+    "dsh": "^0.4.0-alpha.1"
   },
   "publishConfig": {
     "access": "public"

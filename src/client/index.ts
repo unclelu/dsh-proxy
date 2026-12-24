@@ -318,7 +318,7 @@ function createApi(ctx: ClientContext, t: T): Api {
   }
 }
 
-export const inject = ['slots', 'locale', 'remote', 'remote.settings', 'remote.llm']
+export const inject = ['slots', 'locale', 'remote', 'remote:settings', 'remote:llm']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => installAccent(), 'dsh-proxy: accent colour')

@@ -1207,8 +1207,8 @@ window.__ModuleLoader__.load({
 			"slots",
 			"locale",
 			"remote",
-			"remote.settings",
-			"remote.llm"
+			"remote:settings",
+			"remote:llm"
 		];
 		function apply(ctx) {
 			ctx.effect(() => installAccent(), "dsh-proxy: accent colour");
