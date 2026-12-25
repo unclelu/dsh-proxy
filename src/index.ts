@@ -95,6 +95,33 @@ function resolveSystemProxyUrls(providers: Readonly<Record<string, ProviderProxy
   return changed ? resolved : providers
 }
 
+/**
+ * Point every `proxy` entry (provider and model level) at the global proxy
+ * URL: per-entry proxy URLs are ignored, so choosing "use proxy" anywhere
+ * reuses the one global proxy setting. Runs before system resolution, so
+ * `system` entries are untouched here and get the detected proxy afterwards.
+ * Returns the original object when nothing changed.
+ */
+function resolveGlobalProxyUrls(providers: Readonly<Record<string, ProviderProxyConfig>>, globalUrl: string): Record<string, ProviderProxyConfig> {
+  let changed = false
+  const resolved = Object.fromEntries(Object.entries(providers).map(([id, entry]) => {
+    let next = entry
+    if (entry.models !== undefined) {
+      let modelsChanged = false
+      const models = Object.fromEntries(Object.entries(entry.models).map(([modelId, model]) => {
+        if (model.mode !== 'proxy' || model.url === globalUrl) return [modelId, model]
+        modelsChanged = true
+        return [modelId, { ...model, url: globalUrl }]
+      }))
+      if (modelsChanged) next = { ...next, models }
+    }
+    if (entry.mode === 'proxy' && entry.url !== globalUrl) next = { ...next, url: globalUrl }
+    if (next !== entry) changed = true
+    return [id, next]
+  }))
+  return changed ? resolved : providers
+}
+
 export function apply(context: Context, config: Config): void {
   const ctx = context as unknown as ProxyContext
   const logger = ctx.logger('dsh-proxy')
@@ -139,16 +166,19 @@ export function apply(context: Context, config: Config): void {
   const reconcile = (): void => {
     const settings = snapshot(config)
     const current = ++generation
-    if (needsSystemProxy(settings.providers)) {
+    if (needsSystemProxy(settings.providers) || settings.global.mode === 'system') {
       void detect().then(system => {
         if (stopped || current !== generation) return
-        const resolved = resolveSystemProxyUrls(settings.providers, system?.url ?? '')
+        const resolved = resolveSystemProxyUrls(
+          resolveGlobalProxyUrls(settings.providers, settings.global.mode === 'system' ? (system?.url ?? '') : settings.global.url),
+          system?.url ?? '',
+        )
         const key = JSON.stringify(resolved)
         if (key !== resolvedKey) { resolvedKey = key; updateProviders(resolved) }
       }).catch(error => logger.warn(`系统代理检测失败：${String(error)}`))
     } else {
       resolvedKey = ''
-      updateProviders(settings.providers)
+      updateProviders(resolveGlobalProxyUrls(settings.providers, settings.global.url))
     }
     global.apply(settings.global).catch((error: unknown) => {
       logger.warn(`全局代理安装失败：${error instanceof Error ? error.message : String(error)}`)

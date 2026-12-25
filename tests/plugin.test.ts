@@ -19,7 +19,7 @@ afterAll(async () => { await Promise.all([globalProxy.close(), providerProxy.clo
 afterEach(() => { globalProxy.hits.length = 0; providerProxy.hits.length = 0; providerProxy.auth.length = 0 })
 
 describe('@copylee/dsh-proxy', () => {
-  it('sends a configured provider through its own proxy and the rest through the global one', async () => {
+  it('sends proxy-mode providers through the global proxy and the rest through the global layer', async () => {
     const ctx = fakeContext()
     apply(ctx, Config({
       global: { enabled: true, url: globalProxy.url },
@@ -37,8 +37,9 @@ describe('@copylee/dsh-proxy', () => {
     const [x, y] = await Promise.all([collect(anthropic), collect(openai)])
     expect(x).toEqual(['ok api.anthropic.test'])
     expect(y).toEqual(['ok api.openai.test'])
-    expect(providerProxy.hits).toEqual(['api.anthropic.test'])
-    expect(globalProxy.hits).toEqual(['api.openai.test'])
+    // The provider's own stored URL is ignored: proxy mode reuses the global proxy.
+    expect(providerProxy.hits).toEqual([])
+    expect([...globalProxy.hits].sort()).toEqual(['api.anthropic.test', 'api.openai.test'])
 
     // A disabled entry falls back to the global route.
     await collect(ctx.stream({ provider: 'disabled' }, adapterStream('http://api.disabled.test/')))
@@ -58,7 +59,7 @@ describe('@copylee/dsh-proxy', () => {
 
   it('handles Request objects and POST bodies inside a routed call', async () => {
     const ctx = fakeContext()
-    apply(ctx, Config({ providers: { anthropic: { url: providerProxy.url } } }))
+    apply(ctx, Config({ global: { enabled: true, url: providerProxy.url }, providers: { anthropic: { mode: 'proxy' } } }))
     const stream = ctx.stream({ provider: 'anthropic' }, () => (async function* () {
       const byRequest = await fetch(new Request('http://api.anthropic.test/a', { method: 'POST', body: '{"x":1}', headers: { 'content-type': 'application/json' } }))
       yield await byRequest.text()
@@ -72,7 +73,7 @@ describe('@copylee/dsh-proxy', () => {
 
   it('routes model discovery for a provider through that provider', async () => {
     const ctx = fakeContext()
-    apply(ctx, Config({ providers: { anthropic: { url: providerProxy.url } } }))
+    apply(ctx, Config({ global: { enabled: true, url: providerProxy.url }, providers: { anthropic: { mode: 'proxy' } } }))
     await ctx.llm.discoverModels('llm-pi-ai', { provider: 'anthropic', baseURL: 'http://api.anthropic.test/v1/models' })
     expect(providerProxy.hits).toEqual(['api.anthropic.test'])
     await ctx.dispose()
@@ -81,7 +82,7 @@ describe('@copylee/dsh-proxy', () => {
   it('passes proxy credentials from the URL', async () => {
     const ctx = fakeContext()
     const withAuth = providerProxy.url.replace('http://', 'http://alice:s3cret@')
-    apply(ctx, Config({ providers: { anthropic: { url: withAuth } } }))
+    apply(ctx, Config({ global: { enabled: true, url: withAuth }, providers: { anthropic: { mode: 'proxy' } } }))
     await collect(ctx.stream({ provider: 'anthropic' }, adapterStream('http://api.anthropic.test/')))
     expect(providerProxy.auth).toEqual([`Basic ${Buffer.from('alice:s3cret').toString('base64')}`])
     expect(ctx.logs.join('\n')).not.toContain('s3cret')
@@ -103,8 +104,8 @@ describe('@copylee/dsh-proxy', () => {
     await tick()
     await fetch('http://api.openai.test/')
     await collect(ctx.stream({ provider: 'anthropic' }, adapterStream('http://api.anthropic.test/')))
-    expect(globalProxy.hits).toEqual(['api.openai.test'])
-    expect(providerProxy.hits).toEqual(['api.anthropic.test'])
+    expect(globalProxy.hits).toEqual(['api.openai.test', 'api.anthropic.test'])
+    expect(providerProxy.hits).toEqual([])
 
     live.set({ global: { enabled: false, url: '', noProxy: [] }, providers: {} })
     ctx.emit('loader/volatile-update', [['global'], ['providers']])
@@ -113,25 +114,27 @@ describe('@copylee/dsh-proxy', () => {
     await ctx.dispose()
   })
 
-  it('routes one model direct while its siblings use the provider proxy', async () => {
+  it('routes one model direct while its siblings use the global proxy', async () => {
     const ctx = fakeContext()
     apply(ctx, Config({
       global: { enabled: true, url: globalProxy.url },
-      providers: { anthropic: { url: providerProxy.url, models: { 'claude-mini': { mode: 'direct' } } } },
+      providers: { anthropic: { mode: 'proxy', url: providerProxy.url, models: { 'claude-mini': { mode: 'direct' } } } },
     }))
     await tick()
     await expect(collect(ctx.stream({ provider: 'anthropic', model: 'claude-mini' }, adapterStream('http://api.anthropic.test/')))).rejects.toThrow()
     expect(providerProxy.hits).toEqual([])
-    await collect(ctx.stream({ provider: 'anthropic', model: 'claude-full' }, adapterStream('http://api.anthropic.test/')))
-    expect(providerProxy.hits).toEqual(['api.anthropic.test'])
     expect(globalProxy.hits).toEqual([])
+    await collect(ctx.stream({ provider: 'anthropic', model: 'claude-full' }, adapterStream('http://api.anthropic.test/')))
+    expect(globalProxy.hits).toEqual(['api.anthropic.test'])
+    expect(providerProxy.hits).toEqual([])
     await ctx.dispose()
   })
 
-  it('routes one model through its proxy while the provider is direct', async () => {
+  it('routes one model through the global proxy while the provider is direct', async () => {
     const ctx = fakeContext()
     apply(ctx, Config({
-      providers: { anthropic: { mode: 'direct', models: { 'claude-mini': { mode: 'proxy', url: providerProxy.url } } } },
+      global: { enabled: true, url: providerProxy.url },
+      providers: { anthropic: { mode: 'direct', models: { 'claude-mini': { mode: 'proxy', url: globalProxy.url } } } },
     }))
     await tick()
     await collect(ctx.stream({ provider: 'anthropic', model: 'claude-mini' }, adapterStream('http://api.anthropic.test/')))
@@ -141,36 +144,41 @@ describe('@copylee/dsh-proxy', () => {
     await ctx.dispose()
   })
 
-  it('keeps model exceptions alive when the provider follows global', async () => {
+  it('keeps model exceptions alive when the provider is disabled', async () => {
     const ctx = fakeContext()
     apply(ctx, Config({
       global: { enabled: true, url: globalProxy.url },
-      providers: { anthropic: { enabled: false, url: providerProxy.url, models: { 'claude-mini': { mode: 'proxy', url: providerProxy.url } } } },
+      providers: { anthropic: { enabled: false, url: providerProxy.url, models: { 'claude-mini': { mode: 'direct' } } } },
     }))
     await tick()
-    await collect(ctx.stream({ provider: 'anthropic', model: 'claude-mini' }, adapterStream('http://api.anthropic.test/')))
-    expect(providerProxy.hits).toEqual(['api.anthropic.test'])
+    // The model's direct exception still applies even though the provider entry is disabled.
+    await expect(collect(ctx.stream({ provider: 'anthropic', model: 'claude-mini' }, adapterStream('http://api.anthropic.test/')))).rejects.toThrow()
+    expect(globalProxy.hits).toEqual([])
+    expect(providerProxy.hits).toEqual([])
     await collect(ctx.stream({ provider: 'anthropic', model: 'claude-full' }, adapterStream('http://api.anthropic.test/')))
     expect(globalProxy.hits).toEqual(['api.anthropic.test'])
     await ctx.dispose()
   })
 
-  it('falls back to the provider route for a bad model URL and logs a model issue', async () => {
+  it('sends proxy-mode entries through the global proxy regardless of their stored URLs', async () => {
     const ctx = fakeContext()
     apply(ctx, Config({
-      providers: { anthropic: { url: providerProxy.url, models: { bad: { mode: 'proxy', url: 'socks5://127.0.0.1:1080' } } } },
+      global: { enabled: true, url: globalProxy.url },
+      providers: { anthropic: { mode: 'proxy', url: providerProxy.url, models: { 'claude-mini': { mode: 'proxy', url: 'socks5://127.0.0.1:1080' } } } },
     }))
     await tick()
-    await collect(ctx.stream({ provider: 'anthropic', model: 'bad' }, adapterStream('http://api.anthropic.test/')))
-    expect(providerProxy.hits).toEqual(['api.anthropic.test'])
-    expect(ctx.logs.join('\n')).toMatch(/anthropic 模型 bad 的代理未生效.*SOCKS/)
-    expect(ctx.logs.join('\n')).not.toContain('\u0000')
+    await collect(ctx.stream({ provider: 'anthropic', model: 'claude-mini' }, adapterStream('http://api.anthropic.test/')))
+    expect(globalProxy.hits).toEqual(['api.anthropic.test'])
+    expect(providerProxy.hits).toEqual([])
+    await collect(ctx.stream({ provider: 'anthropic', model: 'claude-full' }, adapterStream('http://api.anthropic.test/')))
+    expect(globalProxy.hits).toEqual(['api.anthropic.test', 'api.anthropic.test'])
+    expect(providerProxy.hits).toEqual([])
     await ctx.dispose()
   })
 
   it('applies a model exception added by a volatile update', async () => {
     const ctx = fakeContext()
-    const live = liveConfig({ global: { enabled: false, url: '', noProxy: [] }, providers: { anthropic: { enabled: true, mode: 'proxy', url: providerProxy.url, models: {} } } })
+    const live = liveConfig({ global: { enabled: false, url: providerProxy.url, noProxy: [] }, providers: { anthropic: { enabled: true, mode: 'proxy', url: providerProxy.url, models: {} } } })
     apply(ctx, live.config)
     await tick()
     await collect(ctx.stream({ provider: 'anthropic', model: 'claude-mini' }, adapterStream('http://api.anthropic.test/')))
@@ -185,7 +193,7 @@ describe('@copylee/dsh-proxy', () => {
 
   it('skips an invalid provider entry with a warning', async () => {
     const ctx = fakeContext()
-    apply(ctx, Config({ providers: { bad: { url: 'socks5://127.0.0.1:1080' } } }))
+    apply(ctx, Config({ global: { enabled: true, url: 'socks5://127.0.0.1:1080' }, providers: { bad: { mode: 'proxy' } } }))
     expect(ctx.logs.join('\n')).toMatch(/bad 的代理未生效.*SOCKS/)
     await ctx.dispose()
   })

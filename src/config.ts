@@ -48,14 +48,14 @@ export const GlobalProxyConfig = Schema.object({
 
 export const ModelProxyConfig = Schema.object({
   enabled: Schema.boolean().default(true).description('启用此模型的单独代理设置'),
-  mode: Schema.union(['proxy', 'direct', 'system'] as const).default('proxy').description('proxy：走下方地址；direct：强制直连'),
-  url: Schema.string().default('').description('此模型使用的代理地址，例如 http://127.0.0.1:7890'),
+  mode: Schema.union(['proxy', 'direct', 'system'] as const).default('proxy').description('proxy：复用全局代理；direct：强制直连'),
+  url: Schema.string().default('').description('代理模式下统一使用全局代理地址，此地址不再使用（保留兼容）'),
 })
 
 export const ProviderProxyConfig = Schema.object({
   enabled: Schema.boolean().default(true).description('启用此提供商的单独代理设置'),
-  mode: Schema.union(['proxy', 'direct', 'system'] as const).default('proxy').description('proxy：走下方地址；direct：强制直连'),
-  url: Schema.string().default('').description('此提供商使用的代理地址，例如 http://127.0.0.1:7890'),
+  mode: Schema.union(['proxy', 'direct', 'system'] as const).default('proxy').description('proxy：复用全局代理；direct：强制直连'),
+  url: Schema.string().default('').description('代理模式下统一使用全局代理地址，此地址不再使用（保留兼容）'),
   models: Schema.dict(ModelProxyConfig).default({}).description('按模型 id 单独配置代理（精确匹配，区分大小写）'),
 })
 

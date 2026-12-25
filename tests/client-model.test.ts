@@ -17,7 +17,15 @@ describe('settings page model', () => {
       deepseek: { choice: 'direct', url: '', models: {} },
       parked: { choice: 'global', url: 'http://127.0.0.1:1', models: {} },
     })
-    expect(settingsFrom(draft)).toEqual(stored)
+    // Proxy-mode entries no longer store their own URL: they reuse the global proxy.
+    expect(settingsFrom(draft)).toEqual({
+      global: stored.global,
+      providers: {
+        anthropic: { enabled: true, mode: 'proxy', url: '' },
+        deepseek: { enabled: true, mode: 'direct', url: '' },
+        parked: { enabled: false, mode: 'proxy', url: 'http://127.0.0.1:1' },
+      },
+    })
   })
 
   it('drops a follow-global provider without a URL', () => {
@@ -74,13 +82,13 @@ describe('settings page model', () => {
       global: { enabled: false, url: '', noProxy: [] },
       providers: {
         openai: {
-          enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7890',
+          enabled: true, mode: 'proxy', url: '',
           models: {
             'gpt-5-mini': { enabled: true, mode: 'direct', url: '' },
             'gpt-4.1-mini': { enabled: true, mode: 'system', url: '' },
           },
         },
-        anthropic: { enabled: false, mode: 'proxy', url: '', models: { 'claude-mini': { enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7891' } } },
+        anthropic: { enabled: false, mode: 'proxy', url: '', models: { 'claude-mini': { enabled: true, mode: 'proxy', url: '' } } },
       },
     })
   })
@@ -94,14 +102,22 @@ describe('settings page model', () => {
     expect(draft.providers.y?.models).toEqual({})
   })
 
-  it('validates model proxy URLs under provider/model keys', () => {
+  it('validates proxy-mode entries against the global proxy URL', () => {
+    // A valid global URL covers every proxy-mode entry, whatever URLs they carry.
+    expect(validate({
+      global: { enabled: false, url: 'http://127.0.0.1:7890', noProxyText: '' },
+      providers: {
+        a: { choice: 'proxy', url: 'socks5://x:1', models: { m1: { choice: 'proxy', url: 'socks5://x:1', models: {} }, m2: { choice: 'direct', url: 'nonsense', models: {} } } },
+      },
+    })).toEqual({})
+    // With no global URL, proxy-mode entries (provider and model) surface the global error.
     const errors = validate({
       global: { enabled: false, url: '', noProxyText: '' },
       providers: {
-        a: { choice: 'proxy', url: 'http://127.0.0.1:7890', models: { m1: { choice: 'proxy', url: 'socks5://x:1', models: {} }, m2: { choice: 'direct', url: 'nonsense', models: {} } } },
+        a: { choice: 'proxy', url: '', models: { m1: { choice: 'proxy', url: '', models: {} }, m2: { choice: 'direct', url: 'nonsense', models: {} } } },
       },
     })
-    expect(Object.keys(errors)).toEqual(['a/m1'])
+    expect(Object.keys(errors).sort()).toEqual(['a', 'a/m1'])
   })
 
   it('lists registered and configured providers, suggesting the rest', () => {

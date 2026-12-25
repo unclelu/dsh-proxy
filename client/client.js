@@ -914,7 +914,7 @@ window.__ModuleLoader__.load({
 				out[modelId] = {
 					enabled: true,
 					mode: entry.choice,
-					url: entry.choice === "proxy" ? entry.url.trim() : ""
+					url: ""
 				};
 			}
 			return Object.keys(out).length > 0 ? out : void 0;
@@ -935,7 +935,7 @@ window.__ModuleLoader__.load({
 				} else providers[id] = {
 					enabled: true,
 					mode: entry.choice,
-					url: entry.choice === "proxy" ? url : "",
+					url: "",
 					...models === void 0 ? {} : { models }
 				};
 			}
@@ -959,17 +959,22 @@ window.__ModuleLoader__.load({
 		*/
 		function validate(draft) {
 			const errors = {};
-			const check = (key, url) => {
+			const parseError = (url) => {
 				try {
 					parseProxyUrl(url);
+					return;
 				} catch (error) {
-					errors[key] = error.message;
+					return error.message;
 				}
 			};
-			if (draft.global.enabled && draft.global.mode !== "system") check("global", draft.global.url);
+			if (draft.global.enabled && draft.global.mode !== "system") {
+				const message = parseError(draft.global.url);
+				if (message !== void 0) errors.global = message;
+			}
+			const inheritedError = draft.global.mode === "system" ? void 0 : parseError(draft.global.url);
 			for (const [id, entry] of Object.entries(draft.providers)) {
-				if (entry.choice === "proxy") check(id, entry.url);
-				for (const [modelId, model] of Object.entries(entry.models ?? {})) if (model.choice === "proxy") check(`${id}/${modelId}`, model.url);
+				if (entry.choice === "proxy" && inheritedError !== void 0) errors[id] = inheritedError;
+				for (const [modelId, model] of Object.entries(entry.models ?? {})) if (model.choice === "proxy" && inheritedError !== void 0) errors[`${id}/${modelId}`] = inheritedError;
 			}
 			return errors;
 		}
@@ -1233,6 +1238,7 @@ window.__ModuleLoader__.load({
 				}
 			}, [api]);
 			const detectText = detectForbidden ? t("detectForbidden") : t("detectFailed");
+			const globalProxyText = draft.global.mode === "system" ? detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected") : draft.global.url;
 			const needsSystem = draft.global.enabled && draft.global.mode === "system" || Object.values(draft.providers).some((entry) => entry.choice === "system" || Object.values(entry.models).some((model) => model.choice === "system"));
 			react.useEffect(() => {
 				if (!needsSystem) return;
@@ -1334,7 +1340,7 @@ window.__ModuleLoader__.load({
 					next.providers[providerId] = provider;
 					provider.models[modelId] = {
 						choice,
-						url: choice === "proxy" ? provider.url : "",
+						url: "",
 						models: {}
 					};
 				});
@@ -1371,7 +1377,6 @@ window.__ModuleLoader__.load({
 				name: id
 			});
 			const choiceOf = (id) => draft.providers[id]?.choice ?? "global";
-			const urlOf = (id) => draft.providers[id]?.url ?? "";
 			const filterText = providerFilter.trim().toLowerCase();
 			const filteredShown = filterText === "" ? shown : shown.filter((row) => {
 				if (row.name.toLowerCase().includes(filterText) || row.id.toLowerCase().includes(filterText)) return true;
@@ -1518,23 +1523,7 @@ window.__ModuleLoader__.load({
 							};
 						});
 					}
-				}), h("div", null, choiceOf(row.id) === "proxy" ? h("input", {
-					style: S.input,
-					value: urlOf(row.id),
-					placeholder: t("proxyUrlPlaceholder"),
-					disabled,
-					spellCheck: false,
-					onChange: (event) => {
-						const value = event.target.value;
-						edit((next) => {
-							next.providers[row.id] = {
-								choice: "proxy",
-								url: value,
-								models: next.providers[row.id]?.models ?? {}
-							};
-						});
-					}
-				}) : null, choiceOf(row.id) === "system" ? h("span", { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, errors[row.id] === void 0 ? null : h("div", { style: S.error }, t("invalid") + errors[row.id]))), isOpen ? h("div", { style: S.panel }, h("p", { style: S.hint }, t("modelExceptionsHint")), ...Object.entries(models).sort(([a], [b]) => a.localeCompare(b)).map(([modelId, entry]) => {
+				}), h("div", null, choiceOf(row.id) === "proxy" ? h("span", { style: S.hint }, globalProxyText) : null, choiceOf(row.id) === "system" ? h("span", { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, errors[row.id] === void 0 ? null : h("div", { style: S.error }, t("invalid") + errors[row.id]))), isOpen ? h("div", { style: S.panel }, h("p", { style: S.hint }, t("modelExceptionsHint")), ...Object.entries(models).sort(([a], [b]) => a.localeCompare(b)).map(([modelId, entry]) => {
 					const modelError = errors[`${row.id}/${modelId}`];
 					const notInCatalog = catalog?.status === "ready" && !catalog.models.some((item) => item.id === modelId);
 					return h(react.Fragment, { key: modelId }, h("div", { style: S.exceptionRow }, h("div", {
@@ -1571,27 +1560,17 @@ window.__ModuleLoader__.load({
 								const provider = next.providers[row.id];
 								if (provider === void 0) return;
 								if (choice === "global") delete provider.models[modelId];
-								else provider.models[modelId] = {
-									choice,
-									url: provider.models[modelId]?.url ?? "",
-									models: {}
-								};
+								else {
+									const current = provider.models[modelId];
+									provider.models[modelId] = {
+										choice,
+										url: current?.url ?? "",
+										models: {}
+									};
+								}
 							});
 						}
-					}), h("div", null, entry.choice === "proxy" ? h("input", {
-						style: S.input,
-						value: entry.url,
-						placeholder: t("proxyUrlPlaceholder"),
-						disabled,
-						spellCheck: false,
-						onChange: (event) => {
-							const value = event.target.value;
-							edit((next) => {
-								const model = next.providers[row.id]?.models[modelId];
-								if (model !== void 0) model.url = value;
-							});
-						}
-					}) : null, entry.choice === "system" ? h("span", { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, entry.choice === "direct" ? h("span", { style: S.hint }, t("directHint")) : null, entry.choice === "global" ? h("span", { style: S.hint }, t("followProvider")) : null), h("button", {
+					}), h("div", null, entry.choice === "proxy" ? h("span", { style: S.hint }, globalProxyText) : null, entry.choice === "system" ? h("span", { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, entry.choice === "direct" ? h("span", { style: S.hint }, t("directHint")) : null, entry.choice === "global" ? h("span", { style: S.hint }, t("followProvider")) : null), h("button", {
 						type: "button",
 						style: S.deleteButton,
 						disabled,

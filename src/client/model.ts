@@ -72,7 +72,8 @@ function modelsFrom(models: Record<string, ProviderDraft>): Record<string, Model
   const out: Record<string, ModelProxyConfig> = {}
   for (const [modelId, entry] of Object.entries(models)) {
     if (entry.choice === 'global') continue
-    out[modelId] = { enabled: true, mode: entry.choice, url: entry.choice === 'proxy' ? entry.url.trim() : '' }
+    // Proxy-mode entries reuse the global proxy; their own URL is no longer stored.
+    out[modelId] = { enabled: true, mode: entry.choice, url: '' }
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -86,7 +87,7 @@ export function settingsFrom(draft: Draft): ProxySettings {
     if (entry.choice === 'global') {
       if (url !== '' || models !== undefined) providers[id] = { enabled: false, mode: 'proxy', url, ...(models === undefined ? {} : { models }) }
     } else {
-      providers[id] = { enabled: true, mode: entry.choice, url: entry.choice === 'proxy' ? url : '', ...(models === undefined ? {} : { models }) }
+      providers[id] = { enabled: true, mode: entry.choice, url: '', ...(models === undefined ? {} : { models }) }
     }
   }
   return {
@@ -111,18 +112,25 @@ export function splitHosts(text: string): string[] {
  */
 export function validate(draft: Draft): Record<string, string> {
   const errors: Record<string, string> = {}
-  const check = (key: string, url: string) => {
+  const parseError = (url: string): string | undefined => {
     try {
       parseProxyUrl(url)
+      return undefined
     } catch (error) {
-      errors[key] = (error as Error).message
+      return (error as Error).message
     }
   }
-  if (draft.global.enabled && draft.global.mode !== 'system') check('global', draft.global.url)
+  if (draft.global.enabled && draft.global.mode !== 'system') {
+    const message = parseError(draft.global.url)
+    if (message !== undefined) errors.global = message
+  }
+  // Proxy-mode entries reuse the global proxy, so their error mirrors the
+  // global URL's error (skipped in system mode, where the detected proxy is used).
+  const inheritedError = draft.global.mode === 'system' ? undefined : parseError(draft.global.url)
   for (const [id, entry] of Object.entries(draft.providers)) {
-    if (entry.choice === 'proxy') check(id, entry.url)
+    if (entry.choice === 'proxy' && inheritedError !== undefined) errors[id] = inheritedError
     for (const [modelId, model] of Object.entries(entry.models ?? {})) {
-      if (model.choice === 'proxy') check(`${id}/${modelId}`, model.url)
+      if (model.choice === 'proxy' && inheritedError !== undefined) errors[`${id}/${modelId}`] = inheritedError
     }
   }
   return errors

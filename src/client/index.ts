@@ -122,6 +122,10 @@ function ProxySection({ api }: { api: Api }) {
     }
   }, [api])
   const detectText = detectForbidden ? t('detectForbidden') : t('detectFailed')
+  // Proxy-mode entries reuse the global proxy; show what that resolves to.
+  const globalProxyText = draft.global.mode === 'system'
+    ? (detectError ? detectText : system ? `${t('detected')}${system.url}` : t('notDetected'))
+    : draft.global.url
   const needsSystem = (draft.global.enabled && draft.global.mode === 'system')
     || Object.values(draft.providers).some(entry => entry.choice === 'system' || Object.values(entry.models).some(model => model.choice === 'system'))
   React.useEffect(() => {
@@ -191,7 +195,7 @@ function ProxySection({ api }: { api: Api }) {
     edit(next => {
       const provider = next.providers[providerId] ?? { choice: 'global' as const, url: '', models: {} }
       next.providers[providerId] = provider
-      provider.models[modelId] = { choice, url: choice === 'proxy' ? provider.url : '', models: {} }
+      provider.models[modelId] = { choice, url: '', models: {} }
     })
     setModelInputs(previous => ({ ...previous, [providerId]: '' }))
   }
@@ -218,7 +222,6 @@ function ProxySection({ api }: { api: Api }) {
   for (const id of Object.keys(draft.providers)) if (!shown.some(row => row.id === id)) shown.push({ id, name: id })
 
   const choiceOf = (id: string): ProviderChoice => draft.providers[id]?.choice ?? 'global'
-  const urlOf = (id: string): string => draft.providers[id]?.url ?? ''
 
   const filterText = providerFilter.trim().toLowerCase()
   const filteredShown = filterText === '' ? shown : shown.filter(row => {
@@ -316,12 +319,7 @@ function ProxySection({ api }: { api: Api }) {
               },
             }),
             h('div', null,
-              choiceOf(row.id) === 'proxy'
-                ? h('input', {
-                  style: S.input, value: urlOf(row.id), placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
-                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { next.providers[row.id] = { choice: 'proxy', url: value, models: next.providers[row.id]?.models ?? {} } }) },
-                })
-                : null,
+              choiceOf(row.id) === 'proxy' ? h('span', { style: S.hint }, globalProxyText) : null,
               choiceOf(row.id) === 'system' ? h('span', { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t('detected')}${system.url}` : t('notDetected')) : null,
               errors[row.id] === undefined ? null : h('div', { style: S.error }, t('invalid') + errors[row.id]),
             ),
@@ -344,15 +342,15 @@ function ProxySection({ api }: { api: Api }) {
                         const provider = next.providers[row.id]
                         if (provider === undefined) return
                         if (choice === 'global') delete provider.models[modelId]
-                        else provider.models[modelId] = { choice, url: provider.models[modelId]?.url ?? '', models: {} }
+                        else {
+                          const current = provider.models[modelId]
+                          provider.models[modelId] = { choice, url: current?.url ?? '', models: {} }
+                        }
                       })
                     },
                   }),
                   h('div', null,
-                    entry.choice === 'proxy' ? h('input', {
-                      style: S.input, value: entry.url, placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
-                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { const model = next.providers[row.id]?.models[modelId]; if (model !== undefined) model.url = value }) },
-                    }) : null,
+                    entry.choice === 'proxy' ? h('span', { style: S.hint }, globalProxyText) : null,
                     entry.choice === 'system' ? h('span', { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t('detected')}${system.url}` : t('notDetected')) : null,
                     entry.choice === 'direct' ? h('span', { style: S.hint }, t('directHint')) : null,
                     entry.choice === 'global' ? h('span', { style: S.hint }, t('followProvider')) : null,

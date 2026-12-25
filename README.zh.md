@@ -7,7 +7,7 @@
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）的网络代理插件：
 
 - **全局代理**：在「设置 → 网络代理」里填 `http://127.0.0.1:7890`，模型请求、联网搜索、网页抓取、HTTP MCP 以及 Agent 启动的命令都走这个代理；
-- **按提供商代理**：给某个模型提供商单独指定代理地址，或强制直连，例如 Anthropic 走 `http://127.0.0.1:7890`、DeepSeek 直连；
+- **按提供商 / 按模型路由**：把某个提供商（或某个具体模型）设为直连或走系统代理，或让它复用全局代理——凡是选择「使用代理」的地方，都统一复用全局代理，例如 DeepSeek 直连、其余全走 `http://127.0.0.1:7890`；
 - **保存即生效**：不需要重启 dsh。
 
 优先级：模型例外 > 提供商设置 > 全局代理 > 启动时的 `HTTP(S)_PROXY` 环境变量。
@@ -78,7 +78,6 @@ providers:
     providers:
       anthropic:
         mode: proxy
-        url: http://127.0.0.1:7890
         models:
           claude-mini: { mode: direct }
       deepseek-official:
@@ -91,11 +90,11 @@ providers:
 | `global.url` | 全局代理地址。 |
 | `global.noProxy` | 全局代理下直连的主机列表。 |
 | `providers.<id>.enabled` | 是否启用该提供商的单独设置，默认 `true`；`false` 时跟随全局。 |
-| `providers.<id>.mode` | `proxy`（走 `url`）或 `direct`（强制直连，连全局代理也绕过）。 |
-| `providers.<id>.url` | 该提供商的代理地址。 |
+| `providers.<id>.mode` | `proxy`（复用全局代理）或 `direct`（强制直连，连全局代理也绕过）。 |
+| `providers.<id>.url` | 已作废：代理模式统一复用全局代理地址，仅为兼容保留。 |
 | `providers.<id>.models.<modelId>.enabled` | 该模型例外是否启用，默认 `true`；`false` 视为无例外。 |
-| `providers.<id>.models.<modelId>.mode` | `proxy` / `direct` / `system`。 |
-| `providers.<id>.models.<modelId>.url` | `mode: proxy` 时的代理地址。 |
+| `providers.<id>.models.<modelId>.mode` | `proxy`（复用全局代理）/ `direct` / `system`。 |
+| `providers.<id>.models.<modelId>.url` | 已作废：代理模式统一复用全局代理地址，仅为兼容保留。 |
 
 代理地址支持 `http://` 和 `https://`，可以写成 `127.0.0.1:7890`（自动补 `http://`），需要认证时写 `http://user:password@host:port`。
 
@@ -103,7 +102,7 @@ providers:
 
 - **全局代理** 通过 dsh 自带的 `@deepseek-ai/dsh-http-proxy` 安装（启动器处理 `HTTP(S)_PROXY` 用的就是它），因此本机回环直连、`NO_PROXY` 匹配、`web_fetch` 的路由判断、子进程的代理环境变量都与官方行为一致。关闭全局代理会恢复启动时的设置。
 - **按提供商代理** 挂在 `llm/stream` 中间件上：该提供商的一次模型调用在一个异步上下文里进行，插件把对应的 undici `ProxyAgent`（或直连 `Agent`）放进 AsyncLocalStorage，`fetch` 在这个上下文里就会使用它；其他请求不受影响，并发的不同提供商请求互不干扰。
-- **模型级例外**（`providers.<id>.models.<modelId>`）优先级高于提供商级：模型 id 精确匹配（区分大小写）命中时走例外路由。模型发现（获取可用模型）没有具体模型 id，始终跟随提供商级路由。设置页展开提供商行即可给单个模型设置独立的代理、直连或系统代理。
+- **模型级例外**（`providers.<id>.models.<modelId>`）优先级高于提供商级：模型 id 精确匹配（区分大小写）命中时走例外路由。模型发现（获取可用模型）没有具体模型 id，始终跟随提供商级路由。设置页展开提供商行即可给单个模型设置独立路由：复用全局代理、直连或系统代理。
 - 两部分配置都是 Cordis 的 volatile 字段：设置页保存后，dsh 触发 `loader/volatile-update`，插件原地切换路由，不会重载。
 
 ## 限制
