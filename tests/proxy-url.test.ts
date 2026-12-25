@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseProxyUrl, redactProxyUrl } from '../src/proxy-url.ts'
+import { parseProxyUrl, redactProxyUrl, redactUrlCredentials } from '../src/proxy-url.ts'
 
 describe('parseProxyUrl', () => {
   it('accepts http and https proxies', () => {
@@ -27,5 +27,13 @@ describe('parseProxyUrl', () => {
     } catch (error) {
       expect(String(error)).not.toContain('s3cret')
     }
+  })
+
+  it('redacts credentials inside free-text messages', () => {
+    const text = 'fetch http://alice:s3cret@127.0.0.1:7890/v1/models failed'
+    expect(redactUrlCredentials(text)).not.toContain('s3cret')
+    expect(redactUrlCredentials(text)).toContain('http://***@127.0.0.1:7890')
+    // An unencoded '@' inside the password must not leak its suffix.
+    expect(redactUrlCredentials('http://user:p@ss@127.0.0.1:7890/x')).toBe('http://***@127.0.0.1:7890/x')
   })
 })

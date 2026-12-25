@@ -16,12 +16,22 @@ export interface GlobalProxyConfig {
   noProxy: readonly string[]
 }
 
+/** One model's own route within a provider, overriding the provider route for that model only. */
+export interface ModelProxyConfig {
+  enabled: boolean
+  /** `proxy` sends the model through `url`; `direct` bypasses every proxy. */
+  mode: 'proxy' | 'direct' | 'system'
+  url: string
+}
+
 /** One LLM provider's own route, overriding the global one for its model requests. */
 export interface ProviderProxyConfig {
   enabled: boolean
   /** `proxy` sends the provider through `url`; `direct` bypasses every proxy. */
   mode: 'proxy' | 'direct' | 'system'
   url: string
+  /** Per-model exceptions, keyed by exact model id. */
+  models?: Record<string, ModelProxyConfig>
 }
 
 export interface ProxySettings {
@@ -36,10 +46,17 @@ export const GlobalProxyConfig = Schema.object({
   noProxy: Schema.array(String).default([]).description('不走代理的主机名（本机回环地址始终直连）'),
 })
 
+export const ModelProxyConfig = Schema.object({
+  enabled: Schema.boolean().default(true).description('启用此模型的单独代理设置'),
+  mode: Schema.union(['proxy', 'direct', 'system'] as const).default('proxy').description('proxy：走下方地址；direct：强制直连'),
+  url: Schema.string().default('').description('此模型使用的代理地址，例如 http://127.0.0.1:7890'),
+})
+
 export const ProviderProxyConfig = Schema.object({
   enabled: Schema.boolean().default(true).description('启用此提供商的单独代理设置'),
   mode: Schema.union(['proxy', 'direct', 'system'] as const).default('proxy').description('proxy：走下方地址；direct：强制直连'),
   url: Schema.string().default('').description('此提供商使用的代理地址，例如 http://127.0.0.1:7890'),
+  models: Schema.dict(ModelProxyConfig).default({}).description('按模型 id 单独配置代理（精确匹配，区分大小写）'),
 })
 
 export const Config = Schema.object({

@@ -13,15 +13,15 @@ describe('settings page model', () => {
     }
     const draft = draftFrom(stored)
     expect(draft.providers).toEqual({
-      anthropic: { choice: 'proxy', url: 'http://127.0.0.1:7891' },
-      deepseek: { choice: 'direct', url: '' },
-      parked: { choice: 'global', url: 'http://127.0.0.1:1' },
+      anthropic: { choice: 'proxy', url: 'http://127.0.0.1:7891', models: {} },
+      deepseek: { choice: 'direct', url: '', models: {} },
+      parked: { choice: 'global', url: 'http://127.0.0.1:1', models: {} },
     })
     expect(settingsFrom(draft)).toEqual(stored)
   })
 
   it('drops a follow-global provider without a URL', () => {
-    const settings = settingsFrom({ global: { enabled: false, url: '', noProxyText: '' }, providers: { x: { choice: 'global', url: ' ' } } })
+    const settings = settingsFrom({ global: { enabled: false, url: '', noProxyText: '' }, providers: { x: { choice: 'global', url: ' ', models: {} } } })
     expect(settings.providers).toEqual({})
   })
 
@@ -44,9 +44,64 @@ describe('settings page model', () => {
     expect(validate({ global: { enabled: false, url: 'socks5://x:1', noProxyText: '' }, providers: {} })).toEqual({})
     const errors = validate({
       global: { enabled: true, url: 'socks5://x:1', noProxyText: '' },
-      providers: { a: { choice: 'proxy', url: '' }, b: { choice: 'direct', url: 'nonsense' } },
+      providers: { a: { choice: 'proxy', url: '', models: {} }, b: { choice: 'direct', url: 'nonsense', models: {} } },
     })
     expect(Object.keys(errors).sort()).toEqual(['a', 'global'])
+  })
+
+  it('round-trips model exceptions', () => {
+    const stored = {
+      global: { enabled: false, url: '', noProxy: [] },
+      providers: {
+        openai: {
+          enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7890',
+          models: {
+            'gpt-5-mini': { enabled: true, mode: 'direct', url: '' },
+            'gpt-4.1-mini': { enabled: true, mode: 'system', url: '' },
+            parked: { enabled: false, mode: 'proxy', url: 'http://127.0.0.1:1' },
+          },
+        },
+        anthropic: { enabled: false, mode: 'proxy', url: '', models: { 'claude-mini': { enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7891' } } },
+      },
+    }
+    const draft = draftFrom(stored)
+    expect(draft.providers.openai?.models).toEqual({
+      'gpt-5-mini': { choice: 'direct', url: '', models: {} },
+      'gpt-4.1-mini': { choice: 'system', url: '', models: {} },
+      parked: { choice: 'global', url: 'http://127.0.0.1:1', models: {} },
+    })
+    expect(settingsFrom(draft)).toEqual({
+      global: { enabled: false, url: '', noProxy: [] },
+      providers: {
+        openai: {
+          enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7890',
+          models: {
+            'gpt-5-mini': { enabled: true, mode: 'direct', url: '' },
+            'gpt-4.1-mini': { enabled: true, mode: 'system', url: '' },
+          },
+        },
+        anthropic: { enabled: false, mode: 'proxy', url: '', models: { 'claude-mini': { enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7891' } } },
+      },
+    })
+  })
+
+  it('tolerates malformed models data', () => {
+    const draft = draftFrom({ providers: { x: { enabled: true, mode: 'proxy', url: '', models: { good: { mode: 'direct' }, bad: 42, weird: { mode: 'socks', url: 'http://127.0.0.1:1' } } }, y: { models: 'nope' } } })
+    expect(draft.providers.x?.models).toEqual({
+      good: { choice: 'direct', url: '', models: {} },
+      weird: { choice: 'proxy', url: 'http://127.0.0.1:1', models: {} },
+    })
+    expect(draft.providers.y?.models).toEqual({})
+  })
+
+  it('validates model proxy URLs under provider/model keys', () => {
+    const errors = validate({
+      global: { enabled: false, url: '', noProxyText: '' },
+      providers: {
+        a: { choice: 'proxy', url: 'http://127.0.0.1:7890', models: { m1: { choice: 'proxy', url: 'socks5://x:1', models: {} }, m2: { choice: 'direct', url: 'nonsense', models: {} } } },
+      },
+    })
+    expect(Object.keys(errors)).toEqual(['a/m1'])
   })
 
   it('lists registered and configured providers, suggesting the rest', () => {

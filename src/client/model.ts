@@ -3,7 +3,7 @@
  * section and what the form edits, validating it, and joining the provider
  * directory. Pure, so it is unit-tested without a browser.
  */
-import type { ProviderProxyConfig, ProxySettings } from '../config.ts'
+import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from '../config.ts'
 import { parseProxyUrl } from '../proxy-url.ts'
 
 export type ProviderChoice = 'global' | 'proxy' | 'direct' | 'system'
@@ -11,6 +11,14 @@ export type ProviderChoice = 'global' | 'proxy' | 'direct' | 'system'
 export interface ProviderDraft {
   choice: ProviderChoice
   url: string
+  /** Per-model exceptions; a model entry is itself a draft (its own `models` stays empty). */
+  models: Record<string, ProviderDraft>
+}
+
+/** One entry of a provider's model catalog, as forwarded by the local bridge. */
+export interface ModelCatalogEntry {
+  id: string
+  name: string
 }
 
 export interface Draft {
@@ -21,6 +29,22 @@ export interface Draft {
 export interface ProviderRow {
   id: string
   name: string
+}
+
+function draftEntry(raw: Record<string, any>): ProviderDraft {
+  const url = typeof raw.url === 'string' ? raw.url : ''
+  const enabled = raw.enabled !== false
+  const choice: ProviderChoice = !enabled ? 'global' : raw.mode === 'direct' ? 'direct' : raw.mode === 'system' ? 'system' : 'proxy'
+  const models: Record<string, ProviderDraft> = {}
+  if (isObject(raw.models)) {
+    for (const [modelId, modelRaw] of Object.entries(raw.models)) {
+      if (!isObject(modelRaw)) continue
+      const modelDraft = draftEntry(modelRaw)
+      modelDraft.models = {}
+      models[modelId] = modelDraft
+    }
+  }
+  return { choice, url, models }
 }
 
 /** Read a stored (possibly partial or foreign) section into the form. */
@@ -39,12 +63,18 @@ export function draftFrom(value: unknown): Draft {
   }
   for (const [id, raw] of Object.entries(providers)) {
     if (!isObject(raw)) continue
-    const url = typeof raw.url === 'string' ? raw.url : ''
-    const enabled = raw.enabled !== false
-    const choice: ProviderChoice = !enabled ? 'global' : raw.mode === 'direct' ? 'direct' : raw.mode === 'system' ? 'system' : 'proxy'
-    draft.providers[id] = { choice, url }
+    draft.providers[id] = draftEntry(raw)
   }
   return draft
+}
+
+function modelsFrom(models: Record<string, ProviderDraft>): Record<string, ModelProxyConfig> | undefined {
+  const out: Record<string, ModelProxyConfig> = {}
+  for (const [modelId, entry] of Object.entries(models)) {
+    if (entry.choice === 'global') continue
+    out[modelId] = { enabled: true, mode: entry.choice, url: entry.choice === 'proxy' ? entry.url.trim() : '' }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /** Build the section to store. "Follow global" keeps a typed URL as a disabled entry so it is not lost. */
@@ -52,10 +82,11 @@ export function settingsFrom(draft: Draft): ProxySettings {
   const providers: Record<string, ProviderProxyConfig> = {}
   for (const [id, entry] of Object.entries(draft.providers)) {
     const url = entry.url.trim()
+    const models = modelsFrom(entry.models ?? {})
     if (entry.choice === 'global') {
-      if (url !== '') providers[id] = { enabled: false, mode: 'proxy', url }
+      if (url !== '' || models !== undefined) providers[id] = { enabled: false, mode: 'proxy', url, ...(models === undefined ? {} : { models }) }
     } else {
-      providers[id] = { enabled: true, mode: entry.choice, url: entry.choice === 'proxy' ? url : '' }
+      providers[id] = { enabled: true, mode: entry.choice, url: entry.choice === 'proxy' ? url : '', ...(models === undefined ? {} : { models }) }
     }
   }
   return {
@@ -90,6 +121,9 @@ export function validate(draft: Draft): Record<string, string> {
   if (draft.global.enabled && draft.global.mode !== 'system') check('global', draft.global.url)
   for (const [id, entry] of Object.entries(draft.providers)) {
     if (entry.choice === 'proxy') check(id, entry.url)
+    for (const [modelId, model] of Object.entries(entry.models ?? {})) {
+      if (model.choice === 'proxy') check(`${id}/${modelId}`, model.url)
+    }
   }
   return errors
 }

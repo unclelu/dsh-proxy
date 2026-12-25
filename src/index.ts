@@ -24,15 +24,15 @@
  * @module @copylee/dsh-proxy
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { Config, type ProviderProxyConfig, type ProxySettings } from './config.ts'
+import { Config, type ModelProxyConfig, type ProviderProxyConfig, type ProxySettings } from './config.ts'
 import { acquireFetchRouter } from './fetch-router.ts'
 import { detectSystemProxy } from './system-proxy.ts'
-import { statusRoute } from './status-route.ts'
+import { providerModelsRoute, statusRoute, type ModelCatalogService } from './status-route.ts'
 import { GlobalProxyLayer } from './global.ts'
-import { createRouteTable, type RouteTable } from './provider-routes.ts'
+import { createRouteTable, modelRouteKey, type RouteTable } from './provider-routes.ts'
 
 export { Config } from './config.ts'
-export type { GlobalProxyConfig, ProviderProxyConfig, ProxySettings } from './config.ts'
+export type { GlobalProxyConfig, ModelProxyConfig, ProviderProxyConfig, ProxySettings } from './config.ts'
 export { parseProxyUrl, redactProxyUrl, ProxyUrlError } from './proxy-url.ts'
 
 export const name = '@copylee/dsh-proxy'
@@ -53,8 +53,9 @@ interface ProxyContext {
   effect(execute: () => (() => unknown) | void, label?: string): unknown
   on(name: string, listener: (...args: any[]) => any, options?: { global?: boolean }): () => void
   inject(deps: string[], callback: (ctx: ProxyContext) => void): unknown
+  get(name: string): unknown
   logger(name: string): { info(message: string): void; warn(message: string): void }
-  webServer: { register(route: ReturnType<typeof statusRoute>): () => void }
+  webServer: { register(route: ReturnType<typeof statusRoute> | ReturnType<typeof providerModelsRoute>): () => void }
   llm: LlmService
 }
 
@@ -64,6 +65,34 @@ function snapshot(config: Config): ProxySettings {
     global: config.global.get() ?? { enabled: false, url: '', noProxy: [] },
     providers: config.providers.get() ?? {},
   }
+}
+
+/** Whether any enabled provider- or model-level entry needs system proxy detection. */
+function needsSystemProxy(providers: Readonly<Record<string, ProviderProxyConfig>>): boolean {
+  return Object.values(providers).some(entry =>
+    (entry.enabled && entry.mode === 'system')
+    || Object.values(entry.models ?? {}).some(m => m.enabled !== false && m.mode === 'system'))
+}
+
+/** Resolve `system` entries (provider and model level) to the detected proxy, without mutating the snapshot. */
+function resolveSystemProxyUrls(providers: Readonly<Record<string, ProviderProxyConfig>>, url: string): Record<string, ProviderProxyConfig> {
+  let changed = false
+  const resolved = Object.fromEntries(Object.entries(providers).map(([id, entry]) => {
+    let next = entry
+    if (entry.models !== undefined) {
+      let modelsChanged = false
+      const models = Object.fromEntries(Object.entries(entry.models).map(([modelId, model]) => {
+        if (model.mode !== 'system') return [modelId, model]
+        modelsChanged = true
+        return [modelId, { ...model, mode: 'proxy' as const, url }]
+      }))
+      if (modelsChanged) next = { ...next, models }
+    }
+    if (entry.mode === 'system') next = { ...next, mode: 'proxy' as const, url }
+    if (next !== entry) changed = true
+    return [id, next]
+  }))
+  return changed ? resolved : providers
 }
 
 export function apply(context: Context, config: Config): void {
@@ -87,8 +116,13 @@ export function apply(context: Context, config: Config): void {
     if (providers === lastProviders) return
     lastProviders = providers
     const { table: next, issues } = createRouteTable(providers)
-    for (const issue of issues) logger.warn(`提供商 ${issue.provider} 的代理未生效：${issue.message}`)
-    for (const [provider, route] of next.routes) logger.info(`提供商 ${provider} → ${route.label}`)
+    for (const issue of issues) logger.warn(issue.model === undefined
+      ? `提供商 ${issue.provider} 的代理未生效：${issue.message}`
+      : `提供商 ${issue.provider} 模型 ${issue.model} 的代理未生效：${issue.message}`)
+    for (const [key, route] of next.routes) {
+      const sep = key.indexOf('\u0000')
+      logger.info(`提供商 ${sep < 0 ? key : `${key.slice(0, sep)}/${key.slice(sep + 1)}`} → ${route.label}`)
+    }
     const previous = table
     table = next
     const timer = setTimeout(() => {
@@ -105,11 +139,10 @@ export function apply(context: Context, config: Config): void {
   const reconcile = (): void => {
     const settings = snapshot(config)
     const current = ++generation
-    if (Object.values(settings.providers).some(entry => entry.enabled && entry.mode === 'system')) {
+    if (needsSystemProxy(settings.providers)) {
       void detect().then(system => {
         if (stopped || current !== generation) return
-        const resolved = Object.fromEntries(Object.entries(settings.providers).map(([id, entry]) =>
-          [id, entry.mode === 'system' ? { ...entry, mode: 'proxy' as const, url: system?.url ?? '' } : entry]))
+        const resolved = resolveSystemProxyUrls(settings.providers, system?.url ?? '')
         const key = JSON.stringify(resolved)
         if (key !== resolvedKey) { resolvedKey = key; updateProviders(resolved) }
       }).catch(error => logger.warn(`系统代理检测失败：${String(error)}`))
@@ -125,7 +158,7 @@ export function apply(context: Context, config: Config): void {
   ctx.effect(() => {
     reconcile()
     const stop = ctx.on('loader/volatile-update', () => { reconcile() })
-    const poll = setInterval(() => { if (snapshot(config).global.mode === 'system' || Object.values(snapshot(config).providers).some(entry => entry.enabled && entry.mode === 'system')) reconcile() }, 30_000)
+    const poll = setInterval(() => { const providers = snapshot(config).providers; if (snapshot(config).global.mode === 'system' || needsSystemProxy(providers)) reconcile() }, 30_000)
     poll.unref?.()
     return async () => {
       stopped = true
@@ -138,19 +171,27 @@ export function apply(context: Context, config: Config): void {
   }, 'dsh-proxy: routes')
 
   ctx.inject(['webServer'], serverCtx => {
-    serverCtx.effect(() => serverCtx.webServer.register(statusRoute(detect)), 'dsh-proxy: system proxy status')
+    serverCtx.effect(() => {
+      const offStatus = serverCtx.webServer.register(statusRoute(detect))
+      const offModels = serverCtx.webServer.register(providerModelsRoute(() => ctx.get('llm') as ModelCatalogService | undefined))
+      return () => { offModels(); offStatus() }
+    }, 'dsh-proxy: web bridges')
   })
 
   // The provider layer needs the llm service; without it only the global layer runs.
   ctx.inject(['llm'], (llmCtx) => {
     llmCtx.effect(() => {
       const router = acquireFetchRouter()
-      const stopStream = llmCtx.on('llm/stream', (options: { provider?: string }, next: () => AsyncIterable<unknown>) => {
-        const route = options.provider === undefined ? undefined : table.routes.get(options.provider)
+      const stopStream = llmCtx.on('llm/stream', (options: { provider?: string; model?: string }, next: () => AsyncIterable<unknown>) => {
+        const route = options.provider === undefined
+          ? undefined
+          : (options.model === undefined ? undefined : table.routes.get(modelRouteKey(options.provider, options.model)))
+            ?? table.routes.get(options.provider)
         return route === undefined ? next() : router.wrap(route.dispatcher, next)
       }, { global: true })
 
       // "Fetch available models" on the Models page should use the same route.
+      // Provider-level only: discovery requests carry no model id, so per-model exceptions cannot apply.
       const llm = llmCtx.llm
       const original = llm.discoverModels
       let patched: LlmService['discoverModels'] | undefined

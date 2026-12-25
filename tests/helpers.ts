@@ -113,7 +113,7 @@ export function fakeContext() {
       for (const listener of listeners.get(name) ?? []) listener(...args)
     },
     /** Run `next` through every `llm/stream` listener like LlmRuntime's waterfall. */
-    stream(options: { provider: string }, next: () => AsyncIterable<unknown>): AsyncIterable<unknown> {
+    stream(options: { provider: string; model?: string }, next: () => AsyncIterable<unknown>): AsyncIterable<unknown> {
       const chain = [...listeners.get('llm/stream') ?? []]
       const run = (index: number): AsyncIterable<unknown> =>
         index >= chain.length ? next() : chain[index]!(options, () => run(index + 1))

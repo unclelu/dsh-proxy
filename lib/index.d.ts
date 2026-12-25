@@ -35,12 +35,21 @@ interface GlobalProxyConfig {
   /** Hosts reached directly while the global proxy is on; loopback is always direct. */
   noProxy: readonly string[];
 }
+/** One model's own route within a provider, overriding the provider route for that model only. */
+interface ModelProxyConfig {
+  enabled: boolean;
+  /** `proxy` sends the model through `url`; `direct` bypasses every proxy. */
+  mode: 'proxy' | 'direct' | 'system';
+  url: string;
+}
 /** One LLM provider's own route, overriding the global one for its model requests. */
 interface ProviderProxyConfig {
   enabled: boolean;
   /** `proxy` sends the provider through `url`; `direct` bypasses every proxy. */
   mode: 'proxy' | 'direct' | 'system';
   url: string;
+  /** Per-model exceptions, keyed by exact model id. */
+  models?: Record<string, ModelProxyConfig>;
 }
 interface ProxySettings {
   global: GlobalProxyConfig;
@@ -57,7 +66,7 @@ declare const GlobalProxyConfig: Schema<Schemastery.ObjectS<NoInfer<{
   url: Schema<string, string, "defined">;
   noProxy: Schema<string[], string[], "defined">;
 }>>, "plain">;
-declare const ProviderProxyConfig: Schema<Schemastery.ObjectS<NoInfer<{
+declare const ModelProxyConfig: Schema<Schemastery.ObjectS<NoInfer<{
   enabled: Schema<boolean, boolean, "defined">;
   mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
   url: Schema<string, string, "defined">;
@@ -66,6 +75,7 @@ declare const ProviderProxyConfig: Schema<Schemastery.ObjectS<NoInfer<{
   mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
   url: Schema<string, string, "defined">;
 }>>, "plain">;
+declare const ProviderProxyConfig: any;
 export declare const Config: any;
 /** The parsed plugin config: two live references. */
 export type Config = ReturnType<typeof Config>;
@@ -99,4 +109,4 @@ export declare const name = "@copylee/dsh-proxy";
  */
 export declare const RETIRED_ROUTE_GRACE_MS: number;
 export declare function apply(context: Context, config: Config): void;
-export type { GlobalProxyConfig, ProviderProxyConfig, ProxySettings };
+export type { GlobalProxyConfig, ModelProxyConfig, ProviderProxyConfig, ProxySettings };

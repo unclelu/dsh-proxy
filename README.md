@@ -10,7 +10,7 @@ A network proxy plugin for [DeepSeek Harness](https://github.com/deepseek-ai/dee
 - **Per-provider proxy**: give one model provider its own proxy or force it direct. For example, Anthropic through `http://127.0.0.1:7890` and DeepSeek direct.
 - **Applies on save**: no dsh restart needed.
 
-Precedence: provider setting > global proxy > `HTTP(S)_PROXY` from launch.
+Precedence: model exception > provider setting > global proxy > `HTTP(S)_PROXY` from launch.
 
 ## Install
 
@@ -79,6 +79,8 @@ The same settings live in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (the W
       anthropic:
         mode: proxy
         url: http://127.0.0.1:7890
+        models:
+          claude-mini: { mode: direct }
       deepseek-official:
         mode: direct
 ```
@@ -91,6 +93,9 @@ The same settings live in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (the W
 | `providers.<id>.enabled` | Use this provider's own setting. Default `true`; `false` follows the global route. |
 | `providers.<id>.mode` | `proxy` (use `url`) or `direct` (bypass every proxy, the global one included). |
 | `providers.<id>.url` | This provider's proxy URL. |
+| `providers.<id>.models.<modelId>.enabled` | Whether this model exception is on. Default `true`; `false` means no exception. |
+| `providers.<id>.models.<modelId>.mode` | `proxy` / `direct` / `system`. |
+| `providers.<id>.models.<modelId>.url` | Proxy URL when `mode` is `proxy`. |
 
 Proxy URLs may be `http://` or `https://`. A bare `127.0.0.1:7890` becomes `http://127.0.0.1:7890`. Credentials go in the URL: `http://user:password@host:port`.
 
@@ -98,12 +103,15 @@ Proxy URLs may be `http://` or `https://`. A bare `127.0.0.1:7890` becomes `http
 
 - **Global proxy** installs through dsh's own `@deepseek-ai/dsh-http-proxy`, the package the launcher uses for `HTTP(S)_PROXY`. Loopback bypass, `NO_PROXY` matching, `web_fetch` routing, and the proxy environment of spawned tools therefore behave exactly as upstream. Turning it off restores the launch policy.
 - **Per-provider proxy** hooks the `llm/stream` middleware. A provider's model call runs in one async context. The plugin puts that provider's undici `ProxyAgent` (or a direct `Agent`) in an AsyncLocalStorage, and `fetch` uses it inside that context. Other requests are untouched, and concurrent calls to different providers don't interfere.
+- **Per-model exceptions** (`providers.<id>.models.<modelId>`) sit above the provider route: an exact, case-sensitive model id match wins over the provider setting. Model discovery (**Fetch available models**) carries no model id, so it always follows the provider-level route. On the settings page, expand a provider row to give individual models their own proxy, direct, or system route.
 - Both sections are Cordis volatile fields. Saving in Settings fires `loader/volatile-update`, and the plugin switches routes in place without reloading.
 
 ## Limits
 
 - **HTTP(S) proxies only; SOCKS5 is not supported.** The "mixed port" of Clash, v2rayN, and similar apps (e.g. 7890) also speaks HTTP, so use that port.
 - **Per-provider routes cover that provider's model requests only** (including model discovery). Web search, web fetch, and other traffic use the global route.
+- **Model ids match exactly and are case-sensitive.** A model exception applies only when the request's model id equals the configured id character for character.
+- **Older settings pages drop model exceptions.** If an older plugin version and this one share a profile, saving from the old settings page discards `models`. Upgrade every profile that shares the config.
 - **Credentials are stored in plain text.** A username and password in the URL are saved in the profile's `cordis.patch.yml`. The global proxy URL also reaches commands the agent runs through their environment.
 - **Telemetry stays direct.** It uses Node's `http` module, as it does in upstream dsh.
 

@@ -48,3 +48,10 @@ export function redactProxyUrl(url: URL): string {
   const auth = url.username !== '' || url.password !== '' ? '***@' : ''
   return `${url.protocol}//${auth}${url.host}`
 }
+
+/** Mask credentials in URLs embedded in free-text error messages. */
+export function redactUrlCredentials(text: string): string {
+  // Greedy [^\s/]* stops at the last '@' before whitespace or '/', so an
+  // unencoded '@' inside the password cannot leak its suffix.
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1***@')
+}

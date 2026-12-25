@@ -10,13 +10,14 @@
  */
 import * as React from 'react'
 import { ACCENT, ACCENT_INK, AccentPicker, installAccent } from './accent.ts'
+import { ModelPicker } from './model-picker.ts'
 import { ProviderPicker } from './provider-picker.ts'
 import { Select, selectCss } from './select.ts'
 import { en, zh, type LocaleKey } from './locales.ts'
 import { registerNavIcon } from './nav-icon.ts'
 import {
   draftFrom, isProviderId, providerRows, settingsFrom, validate,
-  type Draft, type ProviderChoice, type ProviderRow,
+  type Draft, type ModelCatalogEntry, type ProviderChoice, type ProviderRow,
 } from './model.ts'
 
 /** The Loader entry id this page edits; see cordis.patch.yml. */
@@ -55,6 +56,7 @@ type T = (key: LocaleKey) => string
 interface Api {
   load(): Promise<{ writable: boolean; view: NamespaceView | undefined; providers: ProviderRow[]; suggestions: ProviderRow[] }>
   detect(): Promise<{ url: string; source: string } | null>
+  listModels(provider: string): Promise<{ models: ModelCatalogEntry[]; error?: string }>
   save(draft: Draft, revision: number): Promise<void>
   subscribe(listener: () => void): () => void
   t: T
@@ -71,7 +73,7 @@ const S: Record<string, React.CSSProperties> = {
   hint: { margin: 0, fontSize: 12, lineHeight: 1.55, color: 'var(--dsw-alias-label-tertiary, #888)' },
   label: { display: 'grid', gap: 6, fontSize: 13, fontWeight: 500 },
   input: { boxSizing: 'border-box', width: '100%', padding: '8px 10px', fontSize: 13, borderRadius: 'var(--dsw-radius-md, 8px)', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.3))', background: 'transparent', color: 'inherit', fontFamily: 'var(--ds-font-family-code, monospace)' },
-  row: { display: 'grid', gridTemplateColumns: 'minmax(100px, 1fr) 200px minmax(160px, 1.4fr)', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.15))' },
+  row: { display: 'grid', gridTemplateColumns: '28px minmax(100px, 1fr) 200px minmax(160px, 1.4fr)', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.15))' },
   providerName: { fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis' },
   providerId: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #888)', fontFamily: 'var(--ds-font-family-code, monospace)' },
   error: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary, #d33)' },
@@ -80,7 +82,17 @@ const S: Record<string, React.CSSProperties> = {
   actions: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' },
   primary: { padding: '7px 16px', fontSize: 13, borderRadius: 'var(--dsw-radius-md, 8px)', border: `1px solid ${ACCENT}`, background: ACCENT, color: ACCENT_INK, cursor: 'pointer' },
   secondary: { padding: '7px 14px', fontSize: 13, borderRadius: 'var(--dsw-radius-md, 8px)', border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.3))', background: 'transparent', color: 'inherit', cursor: 'pointer' },
-  addRow: { display: 'flex', gap: 8 },
+  addRow: { display: 'flex', gap: 8, flexWrap: 'wrap' },
+  expandButton: { width: 28, height: 28, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', borderRadius: 'var(--dsw-radius-md, 8px)' },
+  badge: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #888)', whiteSpace: 'nowrap' },
+  cardHeader: { display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
+  panel: { display: 'grid', gap: 2, margin: '2px 0 10px 16px', padding: '10px 12px', borderRadius: 'var(--dsw-radius-md, 8px)', background: 'rgba(127,127,127,.05)' },
+  // minmax(0, …) on every track: the settings column is narrow, and fixed
+  // minimums here pushed the delete button past the panel edge.
+  exceptionRow: { display: 'grid', gridTemplateColumns: 'minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.3fr) 28px', gap: 10, alignItems: 'center', padding: '6px 0' },
+  modelId: { fontSize: 12, fontFamily: 'var(--ds-font-family-code, monospace)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  tag: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #888)' },
+  deleteButton: { width: 28, height: 28, padding: 0, border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 15, borderRadius: 'var(--dsw-radius-md, 8px)' },
 }
 
 function ProxySection({ api }: { api: Api }) {
@@ -98,6 +110,11 @@ function ProxySection({ api }: { api: Api }) {
   const [system, setSystem] = React.useState<{ url: string; source: string } | null>(null)
   const [detectError, setDetectError] = React.useState(false)
   const [detectForbidden, setDetectForbidden] = React.useState(false)
+  const [expanded, setExpanded] = React.useState<Record<string, boolean>>({})
+  const [providerFilter, setProviderFilter] = React.useState('')
+  const [modelInputs, setModelInputs] = React.useState<Record<string, string>>({})
+  const [newModelChoices, setNewModelChoices] = React.useState<Record<string, 'proxy' | 'direct' | 'system'>>({})
+  const [catalogs, setCatalogs] = React.useState<Record<string, { status: 'loading' | 'ready' | 'error'; models: ModelCatalogEntry[]; error?: string }>>({})
   const refreshSystem = React.useCallback(async () => {
     try { setSystem(await api.detect()); setDetectError(false); setDetectForbidden(false) } catch (error) {
       setDetectError(true)
@@ -105,7 +122,8 @@ function ProxySection({ api }: { api: Api }) {
     }
   }, [api])
   const detectText = detectForbidden ? t('detectForbidden') : t('detectFailed')
-  const needsSystem = (draft.global.enabled && draft.global.mode === 'system') || Object.values(draft.providers).some(entry => entry.choice === 'system')
+  const needsSystem = (draft.global.enabled && draft.global.mode === 'system')
+    || Object.values(draft.providers).some(entry => entry.choice === 'system' || Object.values(entry.models).some(model => model.choice === 'system'))
   React.useEffect(() => {
     if (!needsSystem) return
     void refreshSystem()
@@ -149,6 +167,35 @@ function ProxySection({ api }: { api: Api }) {
     setMessage(null)
   }
 
+  const loadCatalog = React.useCallback(async (providerId: string) => {
+    const current = catalogs[providerId]
+    if (current?.status === 'ready' || current?.status === 'loading') return
+    setCatalogs(previous => ({ ...previous, [providerId]: { status: 'loading', models: [] } }))
+    try {
+      const result = await api.listModels(providerId)
+      setCatalogs(previous => ({ ...previous, [providerId]: result.error === undefined
+        ? { status: 'ready', models: result.models }
+        : { status: 'error', models: [], error: result.error } }))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setCatalogs(previous => ({ ...previous, [providerId]: { status: 'error', models: [], error: message === DETECT_FORBIDDEN ? t('detectForbidden') : message } }))
+    }
+  }, [api, catalogs, t])
+
+  const addModelException = (providerId: string, raw: string) => {
+    const modelId = raw.trim()
+    if (modelId === '') return
+    const existing = draft.providers[providerId]?.models[modelId]
+    if (existing !== undefined && existing.choice !== 'global') return
+    const choice = newModelChoices[providerId] ?? 'direct'
+    edit(next => {
+      const provider = next.providers[providerId] ?? { choice: 'global' as const, url: '', models: {} }
+      next.providers[providerId] = provider
+      provider.models[modelId] = { choice, url: choice === 'proxy' ? provider.url : '', models: {} }
+    })
+    setModelInputs(previous => ({ ...previous, [providerId]: '' }))
+  }
+
   const save = async () => {
     if (view === undefined || Object.keys(errors).length > 0) return
     setSaving(true)
@@ -172,6 +219,12 @@ function ProxySection({ api }: { api: Api }) {
 
   const choiceOf = (id: string): ProviderChoice => draft.providers[id]?.choice ?? 'global'
   const urlOf = (id: string): string => draft.providers[id]?.url ?? ''
+
+  const filterText = providerFilter.trim().toLowerCase()
+  const filteredShown = filterText === '' ? shown : shown.filter(row => {
+    if (row.name.toLowerCase().includes(filterText) || row.id.toLowerCase().includes(filterText)) return true
+    return Object.keys(draft.providers[row.id]?.models ?? {}).some(modelId => modelId.toLowerCase().includes(filterText))
+  })
 
   return h('div', { style: S.page },
     h('style', null, selectCss),
@@ -219,33 +272,125 @@ function ProxySection({ api }: { api: Api }) {
 
     // Per-provider proxy
     h('section', { style: S.card },
-      h('h3', { style: S.cardTitle }, t('providersTitle')),
+      h('div', { style: S.cardHeader },
+        h('h3', { style: S.cardTitle }, t('providersTitle')),
+        h('input', {
+          style: { ...S.input, width: 220 }, value: providerFilter, placeholder: t('providerFilterPlaceholder'),
+          disabled, spellCheck: false, 'aria-label': t('providerFilterPlaceholder'),
+          onChange: (event: React.ChangeEvent<HTMLInputElement>) => setProviderFilter(event.target.value),
+        }),
+      ),
       h('p', { style: S.hint }, t('providersHint')),
       shown.length === 0 ? h('p', { style: S.hint }, t('noProviders')) : null,
-      ...shown.map(row => h('div', { key: row.id, style: S.row },
-        h('div', null,
-          h('div', { style: S.providerName, title: row.name }, row.name),
-          h('div', { style: S.providerId }, row.id),
-        ),
-        h(Select, {
-          label: `${row.name} ${t('proxyMode')}`, value: choiceOf(row.id), disabled,
-          options: [{ value: 'global', label: t('followGlobal') }, { value: 'system', label: t('system') }, { value: 'proxy', label: t('useProxy') }, { value: 'direct', label: t('direct') }],
-          onChange: (value: string) => {
-            const choice = value as ProviderChoice
-            edit(next => { next.providers[row.id] = { choice, url: next.providers[row.id]?.url ?? '' } })
-          },
-        }),
-        h('div', null,
-          choiceOf(row.id) === 'proxy'
-            ? h('input', {
-              style: S.input, value: urlOf(row.id), placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
-              onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { next.providers[row.id] = { choice: 'proxy', url: value } }) },
-            })
-            : null,
-          choiceOf(row.id) === 'system' ? h('span', { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t('detected')}${system.url}` : t('notDetected')) : null,
-          errors[row.id] === undefined ? null : h('div', { style: S.error }, t('invalid') + errors[row.id]),
-        ),
-      )),
+      shown.length > 0 && filteredShown.length === 0 ? h('p', { style: S.hint }, t('noProviderMatches')) : null,
+      ...filteredShown.map(row => {
+        const models = draft.providers[row.id]?.models ?? {}
+        const isOpen = expanded[row.id] === true
+        const exceptionCount = Object.values(models).filter(model => model.choice !== 'global').length
+        const catalog = catalogs[row.id]
+        const taken = new Set(Object.entries(models).filter(([, model]) => model.choice !== 'global').map(([modelId]) => modelId))
+        const newModelText = modelInputs[row.id] ?? ''
+        const newModelId = newModelText.trim()
+        const catalogErrorText = catalog?.error === undefined ? t('modelCatalogFailed')
+          : catalog.error === t('detectForbidden') ? catalog.error
+          : `${t('modelCatalogFailed')}（${catalog.error}）`
+        return h(React.Fragment, { key: row.id },
+          h('div', { style: S.row },
+            h('button', {
+              type: 'button', style: S.expandButton, disabled,
+              'aria-expanded': isOpen, 'aria-label': isOpen ? t('collapseProvider') : t('expandProvider'),
+              onClick: () => setExpanded(previous => ({ ...previous, [row.id]: !previous[row.id] })),
+            }, h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', style: { transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform .15s' } },
+              h('path', { d: 'M6 9l6 6 6-6', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }))),
+            h('div', null,
+              h('div', { style: S.providerName, title: row.name }, row.name,
+                exceptionCount > 0 ? h('span', { style: { ...S.badge, marginLeft: 8 } }, `${exceptionCount} ${t(exceptionCount === 1 ? 'modelException' : 'modelExceptions')}`) : null),
+              h('div', { style: S.providerId }, row.id),
+            ),
+            h(Select, {
+              label: `${row.name} ${t('proxyMode')}`, value: choiceOf(row.id), disabled,
+              options: [{ value: 'global', label: t('followGlobal') }, { value: 'system', label: t('system') }, { value: 'proxy', label: t('useProxy') }, { value: 'direct', label: t('direct') }],
+              onChange: (value: string) => {
+                const choice = value as ProviderChoice
+                edit(next => { next.providers[row.id] = { choice, url: next.providers[row.id]?.url ?? '', models: next.providers[row.id]?.models ?? {} } })
+              },
+            }),
+            h('div', null,
+              choiceOf(row.id) === 'proxy'
+                ? h('input', {
+                  style: S.input, value: urlOf(row.id), placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { next.providers[row.id] = { choice: 'proxy', url: value, models: next.providers[row.id]?.models ?? {} } }) },
+                })
+                : null,
+              choiceOf(row.id) === 'system' ? h('span', { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t('detected')}${system.url}` : t('notDetected')) : null,
+              errors[row.id] === undefined ? null : h('div', { style: S.error }, t('invalid') + errors[row.id]),
+            ),
+          ),
+          isOpen ? h('div', { style: S.panel },
+            h('p', { style: S.hint }, t('modelExceptionsHint')),
+            ...Object.entries(models).sort(([a], [b]) => a.localeCompare(b)).map(([modelId, entry]) => {
+              const modelError = errors[`${row.id}/${modelId}`]
+              const notInCatalog = catalog?.status === 'ready' && !catalog.models.some(item => item.id === modelId)
+              return h(React.Fragment, { key: modelId },
+                h('div', { style: S.exceptionRow },
+                  h('div', { style: S.modelId, title: modelId }, modelId,
+                    notInCatalog ? h('span', { style: { ...S.tag, marginLeft: 8 } }, t('modelNotInCatalog')) : null),
+                  h(Select, {
+                    label: `${modelId} ${t('proxyMode')}`, value: entry.choice, disabled,
+                    options: [{ value: 'global', label: t('followProvider') }, { value: 'system', label: t('system') }, { value: 'proxy', label: t('useProxy') }, { value: 'direct', label: t('direct') }],
+                    onChange: (value: string) => {
+                      const choice = value as ProviderChoice
+                      edit(next => {
+                        const provider = next.providers[row.id]
+                        if (provider === undefined) return
+                        if (choice === 'global') delete provider.models[modelId]
+                        else provider.models[modelId] = { choice, url: provider.models[modelId]?.url ?? '', models: {} }
+                      })
+                    },
+                  }),
+                  h('div', null,
+                    entry.choice === 'proxy' ? h('input', {
+                      style: S.input, value: entry.url, placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { const model = next.providers[row.id]?.models[modelId]; if (model !== undefined) model.url = value }) },
+                    }) : null,
+                    entry.choice === 'system' ? h('span', { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t('detected')}${system.url}` : t('notDetected')) : null,
+                    entry.choice === 'direct' ? h('span', { style: S.hint }, t('directHint')) : null,
+                    entry.choice === 'global' ? h('span', { style: S.hint }, t('followProvider')) : null,
+                  ),
+                  h('button', {
+                    type: 'button', style: S.deleteButton, disabled, 'aria-label': `${t('deleteModelException')}: ${modelId}`,
+                    onClick: () => edit(next => { const provider = next.providers[row.id]; if (provider !== undefined) delete provider.models[modelId] }),
+                  }, '×'),
+                ),
+                modelError === undefined ? null : h('div', { style: { ...S.error, marginLeft: 8 } }, t('invalid') + modelError),
+              )
+            }),
+            Object.keys(models).length === 0 ? h('p', { style: S.hint }, t('noModelExceptions')) : null,
+            h('div', { style: S.addRow },
+              h(ModelPicker, {
+                value: newModelText, disabled, placeholder: t('modelId'), label: `${row.name} ${t('modelId')}`,
+                options: catalog?.models ?? [], taken,
+                loading: catalog?.status === 'loading', loadFailed: catalog?.status === 'error',
+                footerText: catalog?.status === 'ready' && catalog.models.length > 0 ? `${catalog.models.length} ${t(catalog.models.length === 1 ? 'model' : 'models')} · ${t('modelCatalogFooter')}` : undefined,
+                loadingText: t('modelCatalogLoading'), failedText: catalogErrorText,
+                emptyText: t('modelCatalogEmpty'), takenText: t('modelAlreadySet'),
+                onChange: text => setModelInputs(previous => ({ ...previous, [row.id]: text })),
+                onSubmit: text => addModelException(row.id, text),
+                onOpen: () => void loadCatalog(row.id),
+              }),
+              h(Select, {
+                label: `${row.name} ${t('proxyMode')}`, disabled, value: newModelChoices[row.id] ?? 'direct',
+                options: [{ value: 'system', label: t('system') }, { value: 'proxy', label: t('useProxy') }, { value: 'direct', label: t('direct') }],
+                onChange: (value: string) => setNewModelChoices(previous => ({ ...previous, [row.id]: value as 'proxy' | 'direct' | 'system' })),
+              }),
+              h('button', {
+                type: 'button', style: S.secondary, disabled: disabled || newModelId === '' || taken.has(newModelId),
+                onClick: () => addModelException(row.id, newModelText),
+              }, t('addModelException')),
+            ),
+          ) : null,
+        )
+      }),
       h('div', { style: S.addRow },
         h(ProviderPicker, {
           value: newId, placeholder: t('addProviderPlaceholder'), label: t('addProvider'), disabled,
@@ -254,7 +399,7 @@ function ProxySection({ api }: { api: Api }) {
         }),
         h('button', {
           type: 'button', style: S.secondary, disabled: disabled || !isProviderId(newId) || shown.some(row => row.id === newId),
-          onClick: () => { const id = newId; edit(next => { next.providers[id] = { choice: 'proxy', url: '' } }); setNewId('') },
+          onClick: () => { const id = newId; edit(next => { next.providers[id] = { choice: 'proxy', url: '', models: {} } }); setNewId('') },
         }, t('add')),
 
       ),
@@ -292,6 +437,17 @@ function createApi(ctx: ClientContext, t: T): Api {
       if (response.status === 403) throw new Error(DETECT_FORBIDDEN)
       if (!response.ok) throw new Error('System proxy detection unavailable')
       return unwrap(await response.json() as RemoteResult<{ system: { url: string; source: string } | null }>).system
+    },
+    async listModels(provider: string) {
+      const response = await fetch('/api/dsh-proxy/provider-models', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider }),
+      })
+      if (response.status === 403) throw new Error(DETECT_FORBIDDEN)
+      const result = await response.json().catch(() => undefined) as RemoteResult<{ models: ModelCatalogEntry[]; error?: string }> | undefined
+      if (result === undefined) throw new Error('Model list unavailable')
+      return unwrap(result)
     },
     async load() {
       const [described, registered, declared] = await Promise.all([

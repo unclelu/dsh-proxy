@@ -159,6 +159,191 @@ window.__ModuleLoader__.load({
 				color: "var(--dsw-alias-label-tertiary, #888)"
 			} }, hint ? `${name(accent)} · ${hint}` : name(accent)));
 		}
+		// src/client/model-picker.ts
+		const h$3 = react.createElement;
+		/**
+		* Editable model-id suggestions with lazy catalog loading. Mirrors the
+		* provider picker's floating menu; adds Home/End from the mode Select and
+		* submit semantics for adding an exception.
+		*/
+		function ModelPicker({ value, options, taken, disabled, label, placeholder, loading, loadFailed, footerText, loadingText, failedText, emptyText, takenText, onChange, onSubmit, onOpen }) {
+			const id = react.useId();
+			const input = react.useRef(null);
+			const list = react.useRef(null);
+			const [open, setOpen] = react.useState(false);
+			const [active, setActive] = react.useState(-1);
+			const [pos, setPos] = react.useState({});
+			const query = value.trim().toLowerCase();
+			const filtered = options.filter((row) => row.id.toLowerCase().includes(query) || row.name.toLowerCase().includes(query));
+			const visible = open && !disabled;
+			const selectable = filtered.map((row, i) => taken.has(row.id) ? -1 : i).filter((i) => i >= 0);
+			const place = react.useCallback(() => {
+				const r = input.current?.getBoundingClientRect();
+				if (!r) return;
+				const below = window.innerHeight - r.bottom - 12;
+				const above = r.top - 12;
+				const up = below < Math.min(filtered.length * 34 + 8, 220) && above > below;
+				const width = Math.min(Math.max(r.width, 200), 440, window.innerWidth - 16);
+				setPos({
+					left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+					width,
+					maxHeight: Math.max(0, Math.min(280, (up ? above : below) - 4)),
+					...up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }
+				});
+			}, [filtered.length]);
+			react.useEffect(() => {
+				if (!visible) return;
+				place();
+				const pointer = (e) => {
+					if (!list.current?.contains(e.target) && !input.current?.contains(e.target)) setOpen(false);
+				};
+				const scroll = (e) => {
+					if (!list.current?.contains(e.target)) place();
+				};
+				document.addEventListener("pointerdown", pointer, true);
+				window.addEventListener("scroll", scroll, true);
+				window.addEventListener("resize", place);
+				return () => {
+					document.removeEventListener("pointerdown", pointer, true);
+					window.removeEventListener("scroll", scroll, true);
+					window.removeEventListener("resize", place);
+				};
+			}, [visible, place]);
+			react.useEffect(() => {
+				if (visible && active >= 0) list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+			}, [visible, active]);
+			const openMenu = () => {
+				if (disabled) return;
+				place();
+				setOpen(true);
+				onOpen();
+			};
+			const choose = (index) => {
+				const row = filtered[index];
+				if (disabled || row === void 0 || taken.has(row.id)) return;
+				onChange(row.id);
+				setOpen(false);
+				setActive(-1);
+				input.current?.focus();
+			};
+			const move = (dir) => {
+				if (selectable.length === 0) {
+					setActive(-1);
+					return;
+				}
+				const at = selectable.indexOf(active);
+				setActive(at < 0 ? dir > 0 ? selectable[0] : selectable[selectable.length - 1] : selectable[(at + dir + selectable.length) % selectable.length]);
+			};
+			const statusText = loading && filtered.length === 0 ? loadingText : loadFailed && filtered.length === 0 ? failedText : !loading && filtered.length === 0 ? emptyText : void 0;
+			return h$3("div", { style: {
+				flex: "1 1 150px",
+				minWidth: 0
+			} }, h$3("input", {
+				ref: input,
+				className: "dshp-select",
+				value,
+				disabled,
+				placeholder,
+				spellCheck: false,
+				autoComplete: "off",
+				role: "combobox",
+				"aria-label": label,
+				"aria-autocomplete": "list",
+				"aria-expanded": visible,
+				"aria-controls": visible ? `${id}-list` : void 0,
+				"aria-activedescendant": visible && active >= 0 ? `${id}-${active}` : void 0,
+				style: {
+					cursor: "text",
+					fontFamily: "var(--ds-font-family-code, monospace)"
+				},
+				onFocus: openMenu,
+				onClick: openMenu,
+				onBlur: () => {
+					setOpen(false);
+					setActive(-1);
+				},
+				onChange: (e) => {
+					onChange(e.target.value);
+					setActive(-1);
+					setOpen(true);
+					onOpen();
+				},
+				onKeyDown: (e) => {
+					if (e.nativeEvent.isComposing) return;
+					if (e.key === "Escape") {
+						e.preventDefault();
+						setOpen(false);
+						setActive(-1);
+					} else if (e.key === "Tab") setOpen(false);
+					else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+						e.preventDefault();
+						place();
+						setOpen(true);
+						onOpen();
+						move(e.key === "ArrowDown" ? 1 : -1);
+					} else if (e.key === "Home" || e.key === "End") {
+						if (!visible) return;
+						e.preventDefault();
+						setActive(selectable.length === 0 ? -1 : e.key === "Home" ? selectable[0] : selectable[selectable.length - 1]);
+					} else if (e.key === "Enter") {
+						e.preventDefault();
+						const highlighted = visible && active >= 0 ? filtered[active] : void 0;
+						if (highlighted !== void 0 && highlighted.id !== value) choose(active);
+						else onSubmit(value);
+					}
+				}
+			}), visible ? h$3("div", {
+				ref: list,
+				id: `${id}-list`,
+				role: "listbox",
+				"aria-label": label,
+				className: "dshp-menu",
+				style: pos
+			}, statusText !== void 0 ? h$3("div", {
+				className: "dshp-option",
+				style: {
+					color: "var(--dsw-alias-label-tertiary, #888)",
+					cursor: "default"
+				}
+			}, statusText) : null, ...filtered.map((row, i) => {
+				const isTaken = taken.has(row.id);
+				return h$3("div", {
+					key: row.id,
+					id: `${id}-${i}`,
+					role: "option",
+					"aria-selected": row.id === value,
+					"aria-disabled": isTaken || void 0,
+					"data-index": i,
+					"data-active": !isTaken && i === active,
+					className: "dshp-option",
+					style: isTaken ? {
+						opacity: .45,
+						cursor: "default"
+					} : void 0,
+					onPointerMove: () => {
+						if (!isTaken) setActive(i);
+					},
+					onPointerDown: (e) => e.preventDefault(),
+					onClick: () => choose(i)
+				}, h$3("span", {
+					style: {
+						flex: 1,
+						overflow: "hidden",
+						textOverflow: "ellipsis",
+						whiteSpace: "nowrap",
+						fontFamily: "var(--ds-font-family-code, monospace)"
+					},
+					title: row.id
+				}, row.name === row.id ? row.id : `${row.id} · ${row.name}`), isTaken ? h$3("span", { style: {
+					fontSize: 11,
+					color: "var(--dsw-alias-label-tertiary, #888)"
+				} }, takenText) : row.id === value ? h$3("span", { "aria-hidden": true }, "✓") : null);
+			}), footerText === void 0 ? null : h$3("div", { style: {
+				padding: "6px 8px 2px",
+				fontSize: 11,
+				color: "var(--dsw-alias-label-tertiary, #888)"
+			} }, footerText)) : null);
+		}
 		// src/client/provider-picker.ts
 		const h$2 = react.createElement;
 		/** Editable provider suggestions, using the same floating menu as proxy modes. */
@@ -480,7 +665,7 @@ window.__ModuleLoader__.load({
 			noProxy: "不走代理的主机",
 			noProxyHint: "每行一个或用逗号分隔，例如 internal.example.com；会同时匹配子域名。本机地址始终直连。",
 			providersTitle: "按提供商代理",
-			providersHint: "只影响该提供商的模型请求（含“获取可用模型”），优先级高于全局代理。",
+			providersHint: "只影响该提供商的模型请求（含“获取可用模型”），优先级高于全局代理。展开一行可给个别模型设置例外路由，模型例外优先于提供商级设置。",
 			followGlobal: "跟随全局",
 			useProxy: "使用代理",
 			direct: "直连",
@@ -502,7 +687,28 @@ window.__ModuleLoader__.load({
 			readOnly: "当前配置是只读的（可能被启动参数或全局补丁覆盖），无法在这里修改。",
 			notMounted: "没有找到 dsh-proxy 插件条目，请确认插件已安装并启用。",
 			invalid: "地址无效：",
-			unsaved: "有未保存的修改"
+			unsaved: "有未保存的修改",
+			modelException: "个模型例外",
+			modelExceptions: "个模型例外",
+			model: "个模型",
+			models: "个模型",
+			followProvider: "跟随提供商",
+			directHint: "不使用任何代理",
+			modelExceptionsHint: "未设例外的模型跟随本行提供商的代理设置；模型 id 精确匹配，区分大小写。",
+			noModelExceptions: "暂无模型例外。",
+			addModelException: "添加例外",
+			deleteModelException: "删除模型例外",
+			modelAlreadySet: "已单独设置",
+			modelNotInCatalog: "未在当前目录中找到",
+			modelId: "模型 id",
+			modelCatalogLoading: "正在加载模型目录…",
+			modelCatalogFailed: "未能加载模型目录，可直接输入模型 id",
+			modelCatalogEmpty: "该提供商暂无可列出的模型，可直接输入模型 id",
+			modelCatalogFooter: "输入关键字缩小范围，也可直接输入完整 id 添加",
+			providerFilterPlaceholder: "筛选提供商或模型",
+			noProviderMatches: "没有匹配的提供商",
+			expandProvider: "展开模型例外",
+			collapseProvider: "收起模型例外"
 		};
 		const en = {
 			nav: "Network proxy",
@@ -525,7 +731,7 @@ window.__ModuleLoader__.load({
 			noProxy: "Hosts that bypass the proxy",
 			noProxyHint: "One per line or comma-separated, e.g. internal.example.com; subdomains match too. Loopback is always direct.",
 			providersTitle: "Per-provider proxy",
-			providersHint: "Affects only that provider's model requests (including \"Fetch available models\") and takes precedence over the global proxy.",
+			providersHint: "Affects only that provider's model requests (including \"Fetch available models\") and takes precedence over the global proxy. Expand a row to give individual models their own route; a model exception wins over the provider setting.",
 			followGlobal: "Follow global",
 			useProxy: "Use proxy",
 			direct: "Direct",
@@ -547,7 +753,28 @@ window.__ModuleLoader__.load({
 			readOnly: "This configuration is read-only here (a launch flag or home patch overrides it).",
 			notMounted: "No dsh-proxy plugin entry was found. Make sure the plugin is installed and enabled.",
 			invalid: "Invalid URL: ",
-			unsaved: "Unsaved changes"
+			unsaved: "Unsaved changes",
+			modelException: "model exception",
+			modelExceptions: "model exceptions",
+			model: "model",
+			models: "models",
+			followProvider: "Follow provider",
+			directHint: "No proxy",
+			modelExceptionsHint: "Models without an exception follow this provider’s setting above. Model ids match exactly and are case-sensitive.",
+			noModelExceptions: "No model exceptions yet.",
+			addModelException: "Add exception",
+			deleteModelException: "Delete model exception",
+			modelAlreadySet: "Set separately",
+			modelNotInCatalog: "Not in the current catalog",
+			modelId: "Model id",
+			modelCatalogLoading: "Loading the model catalog…",
+			modelCatalogFailed: "Could not load the model catalog; type a model id directly",
+			modelCatalogEmpty: "This provider has no listable models; type a model id directly",
+			modelCatalogFooter: "Type to narrow the list, or enter a full model id",
+			providerFilterPlaceholder: "Filter providers or models",
+			noProviderMatches: "No matching providers",
+			expandProvider: "Expand model exceptions",
+			collapseProvider: "Collapse model exceptions"
 		};
 		// src/client/nav-icon.ts
 		/**
@@ -644,6 +871,22 @@ window.__ModuleLoader__.load({
 			return url;
 		}
 		// src/client/model.ts
+		function draftEntry(raw) {
+			const url = typeof raw.url === "string" ? raw.url : "";
+			const choice = !(raw.enabled !== false) ? "global" : raw.mode === "direct" ? "direct" : raw.mode === "system" ? "system" : "proxy";
+			const models = {};
+			if (isObject(raw.models)) for (const [modelId, modelRaw] of Object.entries(raw.models)) {
+				if (!isObject(modelRaw)) continue;
+				const modelDraft = draftEntry(modelRaw);
+				modelDraft.models = {};
+				models[modelId] = modelDraft;
+			}
+			return {
+				choice,
+				url,
+				models
+			};
+		}
 		/** Read a stored (possibly partial or foreign) section into the form. */
 		function draftFrom(value) {
 			const section = isObject(value) ? value : {};
@@ -660,30 +903,40 @@ window.__ModuleLoader__.load({
 			};
 			for (const [id, raw] of Object.entries(providers)) {
 				if (!isObject(raw)) continue;
-				const url = typeof raw.url === "string" ? raw.url : "";
-				const choice = !(raw.enabled !== false) ? "global" : raw.mode === "direct" ? "direct" : raw.mode === "system" ? "system" : "proxy";
-				draft.providers[id] = {
-					choice,
-					url
-				};
+				draft.providers[id] = draftEntry(raw);
 			}
 			return draft;
+		}
+		function modelsFrom(models) {
+			const out = {};
+			for (const [modelId, entry] of Object.entries(models)) {
+				if (entry.choice === "global") continue;
+				out[modelId] = {
+					enabled: true,
+					mode: entry.choice,
+					url: entry.choice === "proxy" ? entry.url.trim() : ""
+				};
+			}
+			return Object.keys(out).length > 0 ? out : void 0;
 		}
 		/** Build the section to store. "Follow global" keeps a typed URL as a disabled entry so it is not lost. */
 		function settingsFrom(draft) {
 			const providers = {};
 			for (const [id, entry] of Object.entries(draft.providers)) {
 				const url = entry.url.trim();
+				const models = modelsFrom(entry.models ?? {});
 				if (entry.choice === "global") {
-					if (url !== "") providers[id] = {
+					if (url !== "" || models !== void 0) providers[id] = {
 						enabled: false,
 						mode: "proxy",
-						url
+						url,
+						...models === void 0 ? {} : { models }
 					};
 				} else providers[id] = {
 					enabled: true,
 					mode: entry.choice,
-					url: entry.choice === "proxy" ? url : ""
+					url: entry.choice === "proxy" ? url : "",
+					...models === void 0 ? {} : { models }
 				};
 			}
 			return {
@@ -714,7 +967,10 @@ window.__ModuleLoader__.load({
 				}
 			};
 			if (draft.global.enabled && draft.global.mode !== "system") check("global", draft.global.url);
-			for (const [id, entry] of Object.entries(draft.providers)) if (entry.choice === "proxy") check(id, entry.url);
+			for (const [id, entry] of Object.entries(draft.providers)) {
+				if (entry.choice === "proxy") check(id, entry.url);
+				for (const [modelId, model] of Object.entries(entry.models ?? {})) if (model.choice === "proxy") check(`${id}/${modelId}`, model.url);
+			}
 			return errors;
 		}
 		/**
@@ -822,7 +1078,7 @@ window.__ModuleLoader__.load({
 			},
 			row: {
 				display: "grid",
-				gridTemplateColumns: "minmax(100px, 1fr) 200px minmax(160px, 1.4fr)",
+				gridTemplateColumns: "28px minmax(100px, 1fr) 200px minmax(160px, 1.4fr)",
 				gap: 10,
 				alignItems: "center",
 				padding: "8px 0",
@@ -880,7 +1136,70 @@ window.__ModuleLoader__.load({
 			},
 			addRow: {
 				display: "flex",
-				gap: 8
+				gap: 8,
+				flexWrap: "wrap"
+			},
+			expandButton: {
+				width: 28,
+				height: 28,
+				padding: 0,
+				display: "inline-flex",
+				alignItems: "center",
+				justifyContent: "center",
+				border: "none",
+				background: "transparent",
+				color: "inherit",
+				cursor: "pointer",
+				borderRadius: "var(--dsw-radius-md, 8px)"
+			},
+			badge: {
+				fontSize: 11,
+				color: "var(--dsw-alias-label-tertiary, #888)",
+				whiteSpace: "nowrap"
+			},
+			cardHeader: {
+				display: "flex",
+				gap: 10,
+				alignItems: "center",
+				justifyContent: "space-between",
+				flexWrap: "wrap"
+			},
+			panel: {
+				display: "grid",
+				gap: 2,
+				margin: "2px 0 10px 16px",
+				padding: "10px 12px",
+				borderRadius: "var(--dsw-radius-md, 8px)",
+				background: "rgba(127,127,127,.05)"
+			},
+			exceptionRow: {
+				display: "grid",
+				gridTemplateColumns: "minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.3fr) 28px",
+				gap: 10,
+				alignItems: "center",
+				padding: "6px 0"
+			},
+			modelId: {
+				fontSize: 12,
+				fontFamily: "var(--ds-font-family-code, monospace)",
+				overflow: "hidden",
+				textOverflow: "ellipsis",
+				whiteSpace: "nowrap"
+			},
+			tag: {
+				fontSize: 11,
+				color: "var(--dsw-alias-label-tertiary, #888)"
+			},
+			deleteButton: {
+				width: 28,
+				height: 28,
+				padding: 0,
+				border: "none",
+				background: "transparent",
+				color: "inherit",
+				cursor: "pointer",
+				fontSize: 15,
+				borderRadius: "var(--dsw-radius-md, 8px)"
 			}
 		};
 		function ProxySection({ api }) {
@@ -898,6 +1217,11 @@ window.__ModuleLoader__.load({
 			const [system, setSystem] = react.useState(null);
 			const [detectError, setDetectError] = react.useState(false);
 			const [detectForbidden, setDetectForbidden] = react.useState(false);
+			const [expanded, setExpanded] = react.useState({});
+			const [providerFilter, setProviderFilter] = react.useState("");
+			const [modelInputs, setModelInputs] = react.useState({});
+			const [newModelChoices, setNewModelChoices] = react.useState({});
+			const [catalogs, setCatalogs] = react.useState({});
 			const refreshSystem = react.useCallback(async () => {
 				try {
 					setSystem(await api.detect());
@@ -909,7 +1233,7 @@ window.__ModuleLoader__.load({
 				}
 			}, [api]);
 			const detectText = detectForbidden ? t("detectForbidden") : t("detectFailed");
-			const needsSystem = draft.global.enabled && draft.global.mode === "system" || Object.values(draft.providers).some((entry) => entry.choice === "system");
+			const needsSystem = draft.global.enabled && draft.global.mode === "system" || Object.values(draft.providers).some((entry) => entry.choice === "system" || Object.values(entry.models).some((model) => model.choice === "system"));
 			react.useEffect(() => {
 				if (!needsSystem) return;
 				refreshSystem();
@@ -956,6 +1280,69 @@ window.__ModuleLoader__.load({
 				setDirty(true);
 				setMessage(null);
 			};
+			const loadCatalog = react.useCallback(async (providerId) => {
+				const current = catalogs[providerId];
+				if (current?.status === "ready" || current?.status === "loading") return;
+				setCatalogs((previous) => ({
+					...previous,
+					[providerId]: {
+						status: "loading",
+						models: []
+					}
+				}));
+				try {
+					const result = await api.listModels(providerId);
+					setCatalogs((previous) => ({
+						...previous,
+						[providerId]: result.error === void 0 ? {
+							status: "ready",
+							models: result.models
+						} : {
+							status: "error",
+							models: [],
+							error: result.error
+						}
+					}));
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					setCatalogs((previous) => ({
+						...previous,
+						[providerId]: {
+							status: "error",
+							models: [],
+							error: message === DETECT_FORBIDDEN ? t("detectForbidden") : message
+						}
+					}));
+				}
+			}, [
+				api,
+				catalogs,
+				t
+			]);
+			const addModelException = (providerId, raw) => {
+				const modelId = raw.trim();
+				if (modelId === "") return;
+				const existing = draft.providers[providerId]?.models[modelId];
+				if (existing !== void 0 && existing.choice !== "global") return;
+				const choice = newModelChoices[providerId] ?? "direct";
+				edit((next) => {
+					const provider = next.providers[providerId] ?? {
+						choice: "global",
+						url: "",
+						models: {}
+					};
+					next.providers[providerId] = provider;
+					provider.models[modelId] = {
+						choice,
+						url: choice === "proxy" ? provider.url : "",
+						models: {}
+					};
+				});
+				setModelInputs((previous) => ({
+					...previous,
+					[providerId]: ""
+				}));
+			};
 			const save = async () => {
 				if (view === void 0 || Object.keys(errors).length > 0) return;
 				setSaving(true);
@@ -985,6 +1372,11 @@ window.__ModuleLoader__.load({
 			});
 			const choiceOf = (id) => draft.providers[id]?.choice ?? "global";
 			const urlOf = (id) => draft.providers[id]?.url ?? "";
+			const filterText = providerFilter.trim().toLowerCase();
+			const filteredShown = filterText === "" ? shown : shown.filter((row) => {
+				if (row.name.toLowerCase().includes(filterText) || row.id.toLowerCase().includes(filterText)) return true;
+				return Object.keys(draft.providers[row.id]?.models ?? {}).some((modelId) => modelId.toLowerCase().includes(filterText));
+			});
 			return h("div", { style: S.page }, h("style", null, selectCss), h("div", null, h("h2", { style: S.title }, t("title")), h("p", { style: S.subtitle }, t("subtitle"))), view === void 0 ? h("div", { style: S.error }, t("notMounted")) : null, view !== void 0 && !writable ? h("div", { style: S.error }, t("readOnly")) : null, h("section", { style: S.card }, h("h3", { style: S.cardTitle }, t("globalTitle")), h("p", { style: S.hint }, t("globalHint")), h("div", { style: S.label }, t("proxyMode"), h(Select, {
 				label: t("proxyMode"),
 				disabled,
@@ -1043,59 +1435,224 @@ window.__ModuleLoader__.load({
 						next.global.noProxyText = value;
 					});
 				}
-			}), h("span", { style: S.hint }, t("noProxyHint")))), h("section", { style: S.card }, h("h3", { style: S.cardTitle }, t("providersTitle")), h("p", { style: S.hint }, t("providersHint")), shown.length === 0 ? h("p", { style: S.hint }, t("noProviders")) : null, ...shown.map((row) => h("div", {
-				key: row.id,
-				style: S.row
-			}, h("div", null, h("div", {
-				style: S.providerName,
-				title: row.name
-			}, row.name), h("div", { style: S.providerId }, row.id)), h(Select, {
-				label: `${row.name} ${t("proxyMode")}`,
-				value: choiceOf(row.id),
-				disabled,
-				options: [
-					{
-						value: "global",
-						label: t("followGlobal")
-					},
-					{
-						value: "system",
-						label: t("system")
-					},
-					{
-						value: "proxy",
-						label: t("useProxy")
-					},
-					{
-						value: "direct",
-						label: t("direct")
-					}
-				],
-				onChange: (value) => {
-					const choice = value;
-					edit((next) => {
-						next.providers[row.id] = {
-							choice,
-							url: next.providers[row.id]?.url ?? ""
-						};
-					});
-				}
-			}), h("div", null, choiceOf(row.id) === "proxy" ? h("input", {
-				style: S.input,
-				value: urlOf(row.id),
-				placeholder: t("proxyUrlPlaceholder"),
+			}), h("span", { style: S.hint }, t("noProxyHint")))), h("section", { style: S.card }, h("div", { style: S.cardHeader }, h("h3", { style: S.cardTitle }, t("providersTitle")), h("input", {
+				style: {
+					...S.input,
+					width: 220
+				},
+				value: providerFilter,
+				placeholder: t("providerFilterPlaceholder"),
 				disabled,
 				spellCheck: false,
-				onChange: (event) => {
-					const value = event.target.value;
-					edit((next) => {
-						next.providers[row.id] = {
-							choice: "proxy",
-							url: value
-						};
-					});
-				}
-			}) : null, choiceOf(row.id) === "system" ? h("span", { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, errors[row.id] === void 0 ? null : h("div", { style: S.error }, t("invalid") + errors[row.id])))), h("div", { style: S.addRow }, h(ProviderPicker, {
+				"aria-label": t("providerFilterPlaceholder"),
+				onChange: (event) => setProviderFilter(event.target.value)
+			})), h("p", { style: S.hint }, t("providersHint")), shown.length === 0 ? h("p", { style: S.hint }, t("noProviders")) : null, shown.length > 0 && filteredShown.length === 0 ? h("p", { style: S.hint }, t("noProviderMatches")) : null, ...filteredShown.map((row) => {
+				const models = draft.providers[row.id]?.models ?? {};
+				const isOpen = expanded[row.id] === true;
+				const exceptionCount = Object.values(models).filter((model) => model.choice !== "global").length;
+				const catalog = catalogs[row.id];
+				const taken = new Set(Object.entries(models).filter(([, model]) => model.choice !== "global").map(([modelId]) => modelId));
+				const newModelText = modelInputs[row.id] ?? "";
+				const newModelId = newModelText.trim();
+				const catalogErrorText = catalog?.error === void 0 ? t("modelCatalogFailed") : catalog.error === t("detectForbidden") ? catalog.error : `${t("modelCatalogFailed")}（${catalog.error}）`;
+				return h(react.Fragment, { key: row.id }, h("div", { style: S.row }, h("button", {
+					type: "button",
+					style: S.expandButton,
+					disabled,
+					"aria-expanded": isOpen,
+					"aria-label": isOpen ? t("collapseProvider") : t("expandProvider"),
+					onClick: () => setExpanded((previous) => ({
+						...previous,
+						[row.id]: !previous[row.id]
+					}))
+				}, h("svg", {
+					width: 14,
+					height: 14,
+					viewBox: "0 0 24 24",
+					fill: "none",
+					style: {
+						transform: isOpen ? "rotate(180deg)" : "none",
+						transition: "transform .15s"
+					}
+				}, h("path", {
+					d: "M6 9l6 6 6-6",
+					stroke: "currentColor",
+					strokeWidth: 2,
+					strokeLinecap: "round",
+					strokeLinejoin: "round"
+				}))), h("div", null, h("div", {
+					style: S.providerName,
+					title: row.name
+				}, row.name, exceptionCount > 0 ? h("span", { style: {
+					...S.badge,
+					marginLeft: 8
+				} }, `${exceptionCount} ${t(exceptionCount === 1 ? "modelException" : "modelExceptions")}`) : null), h("div", { style: S.providerId }, row.id)), h(Select, {
+					label: `${row.name} ${t("proxyMode")}`,
+					value: choiceOf(row.id),
+					disabled,
+					options: [
+						{
+							value: "global",
+							label: t("followGlobal")
+						},
+						{
+							value: "system",
+							label: t("system")
+						},
+						{
+							value: "proxy",
+							label: t("useProxy")
+						},
+						{
+							value: "direct",
+							label: t("direct")
+						}
+					],
+					onChange: (value) => {
+						const choice = value;
+						edit((next) => {
+							next.providers[row.id] = {
+								choice,
+								url: next.providers[row.id]?.url ?? "",
+								models: next.providers[row.id]?.models ?? {}
+							};
+						});
+					}
+				}), h("div", null, choiceOf(row.id) === "proxy" ? h("input", {
+					style: S.input,
+					value: urlOf(row.id),
+					placeholder: t("proxyUrlPlaceholder"),
+					disabled,
+					spellCheck: false,
+					onChange: (event) => {
+						const value = event.target.value;
+						edit((next) => {
+							next.providers[row.id] = {
+								choice: "proxy",
+								url: value,
+								models: next.providers[row.id]?.models ?? {}
+							};
+						});
+					}
+				}) : null, choiceOf(row.id) === "system" ? h("span", { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, errors[row.id] === void 0 ? null : h("div", { style: S.error }, t("invalid") + errors[row.id]))), isOpen ? h("div", { style: S.panel }, h("p", { style: S.hint }, t("modelExceptionsHint")), ...Object.entries(models).sort(([a], [b]) => a.localeCompare(b)).map(([modelId, entry]) => {
+					const modelError = errors[`${row.id}/${modelId}`];
+					const notInCatalog = catalog?.status === "ready" && !catalog.models.some((item) => item.id === modelId);
+					return h(react.Fragment, { key: modelId }, h("div", { style: S.exceptionRow }, h("div", {
+						style: S.modelId,
+						title: modelId
+					}, modelId, notInCatalog ? h("span", { style: {
+						...S.tag,
+						marginLeft: 8
+					} }, t("modelNotInCatalog")) : null), h(Select, {
+						label: `${modelId} ${t("proxyMode")}`,
+						value: entry.choice,
+						disabled,
+						options: [
+							{
+								value: "global",
+								label: t("followProvider")
+							},
+							{
+								value: "system",
+								label: t("system")
+							},
+							{
+								value: "proxy",
+								label: t("useProxy")
+							},
+							{
+								value: "direct",
+								label: t("direct")
+							}
+						],
+						onChange: (value) => {
+							const choice = value;
+							edit((next) => {
+								const provider = next.providers[row.id];
+								if (provider === void 0) return;
+								if (choice === "global") delete provider.models[modelId];
+								else provider.models[modelId] = {
+									choice,
+									url: provider.models[modelId]?.url ?? "",
+									models: {}
+								};
+							});
+						}
+					}), h("div", null, entry.choice === "proxy" ? h("input", {
+						style: S.input,
+						value: entry.url,
+						placeholder: t("proxyUrlPlaceholder"),
+						disabled,
+						spellCheck: false,
+						onChange: (event) => {
+							const value = event.target.value;
+							edit((next) => {
+								const model = next.providers[row.id]?.models[modelId];
+								if (model !== void 0) model.url = value;
+							});
+						}
+					}) : null, entry.choice === "system" ? h("span", { style: detectError ? S.error : S.hint }, detectError ? detectText : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, entry.choice === "direct" ? h("span", { style: S.hint }, t("directHint")) : null, entry.choice === "global" ? h("span", { style: S.hint }, t("followProvider")) : null), h("button", {
+						type: "button",
+						style: S.deleteButton,
+						disabled,
+						"aria-label": `${t("deleteModelException")}: ${modelId}`,
+						onClick: () => edit((next) => {
+							const provider = next.providers[row.id];
+							if (provider !== void 0) delete provider.models[modelId];
+						})
+					}, "×")), modelError === void 0 ? null : h("div", { style: {
+						...S.error,
+						marginLeft: 8
+					} }, t("invalid") + modelError));
+				}), Object.keys(models).length === 0 ? h("p", { style: S.hint }, t("noModelExceptions")) : null, h("div", { style: S.addRow }, h(ModelPicker, {
+					value: newModelText,
+					disabled,
+					placeholder: t("modelId"),
+					label: `${row.name} ${t("modelId")}`,
+					options: catalog?.models ?? [],
+					taken,
+					loading: catalog?.status === "loading",
+					loadFailed: catalog?.status === "error",
+					footerText: catalog?.status === "ready" && catalog.models.length > 0 ? `${catalog.models.length} ${t(catalog.models.length === 1 ? "model" : "models")} · ${t("modelCatalogFooter")}` : void 0,
+					loadingText: t("modelCatalogLoading"),
+					failedText: catalogErrorText,
+					emptyText: t("modelCatalogEmpty"),
+					takenText: t("modelAlreadySet"),
+					onChange: (text) => setModelInputs((previous) => ({
+						...previous,
+						[row.id]: text
+					})),
+					onSubmit: (text) => addModelException(row.id, text),
+					onOpen: () => void loadCatalog(row.id)
+				}), h(Select, {
+					label: `${row.name} ${t("proxyMode")}`,
+					disabled,
+					value: newModelChoices[row.id] ?? "direct",
+					options: [
+						{
+							value: "system",
+							label: t("system")
+						},
+						{
+							value: "proxy",
+							label: t("useProxy")
+						},
+						{
+							value: "direct",
+							label: t("direct")
+						}
+					],
+					onChange: (value) => setNewModelChoices((previous) => ({
+						...previous,
+						[row.id]: value
+					}))
+				}), h("button", {
+					type: "button",
+					style: S.secondary,
+					disabled: disabled || newModelId === "" || taken.has(newModelId),
+					onClick: () => addModelException(row.id, newModelText)
+				}, t("addModelException")))) : null);
+			}), h("div", { style: S.addRow }, h(ProviderPicker, {
 				value: newId,
 				placeholder: t("addProviderPlaceholder"),
 				label: t("addProvider"),
@@ -1111,7 +1668,8 @@ window.__ModuleLoader__.load({
 					edit((next) => {
 						next.providers[id] = {
 							choice: "proxy",
-							url: ""
+							url: "",
+							models: {}
 						};
 					});
 					setNewId("");
@@ -1160,6 +1718,18 @@ window.__ModuleLoader__.load({
 					if (response.status === 403) throw new Error(DETECT_FORBIDDEN);
 					if (!response.ok) throw new Error("System proxy detection unavailable");
 					return unwrap(await response.json()).system;
+				},
+				async listModels(provider) {
+					const response = await fetch("/api/dsh-proxy/provider-models", {
+						method: "POST",
+						credentials: "same-origin",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ provider })
+					});
+					if (response.status === 403) throw new Error(DETECT_FORBIDDEN);
+					const result = await response.json().catch(() => void 0);
+					if (result === void 0) throw new Error("Model list unavailable");
+					return unwrap(result);
 				},
 				async load() {
 					const [described, registered, declared] = await Promise.all([
