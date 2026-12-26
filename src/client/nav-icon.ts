@@ -2,64 +2,27 @@
  * Give the "网络代理" row in the DSH settings navigation a network icon
  * instead of the shell's fallback gear.
  *
- * `settings.section` registrations only carry `id`, `order` and `label`; the
- * shell picks icons for built-in ids only. So the row is marked by its label
- * and CSS swaps the glyph (drawn as a currentColor mask so hover / active
- * colors still apply).
+ * The settings shell renders the optional `settings.section.icon` slot
+ * beside each section label, addressed by the matching `settings.section`
+ * id — the registration id must equal the section id (`dsh-proxy`). The
+ * shell supplies the requested square size and whether the section is
+ * selected; `currentColor` inherits the row colour, which the shell
+ * already switches for the active row. On a shell without that slot the
+ * registration simply never renders and the default glyph stays.
  */
+import * as React from 'react'
 
-const MARKER = 'data-dsh-proxy-settings-nav'
-
-const ICON_SVG = "%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='16' y='16' width='6' height='6' rx='1'/%3E%3Crect x='2' y='16' width='6' height='6' rx='1'/%3E%3Crect x='9' y='2' width='6' height='6' rx='1'/%3E%3Cpath d='M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3'/%3E%3Cpath d='M12 12V8'/%3E%3C/svg%3E"
-
-export const navIconCss = `
-/* Older shells render the SVG directly; newer shells wrap it in a decorative span. */
-[${MARKER}] > svg:first-child,
-[${MARKER}] > span[aria-hidden="true"]:first-child { display: none; }
-[${MARKER}]::before {
-  content: '';
-  flex: none;
-  width: 16px;
-  height: 16px;
-  background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,${ICON_SVG}") center / contain no-repeat;
-  mask: url("data:image/svg+xml,${ICON_SVG}") center / contain no-repeat;
-}
-`
-
-/** Keep the marker on the settings-nav button that carries one of `labels`; returns a disposer. */
-export function registerNavIcon(...labels: string[]): () => void {
-  const style = document.createElement('style')
-  style.setAttribute('data-dsh-proxy', 'nav-icon')
-  style.textContent = navIconCss
-  document.head.appendChild(style)
-  let disposed = false
-  let frame = 0
-  const sync = (): void => {
-    frame = 0
-    if (disposed) return
-    const dialogs = document.querySelectorAll('[role="dialog"]')
-    if (dialogs.length === 0) return
-    for (const dialog of dialogs) {
-      for (const button of dialog.querySelectorAll('nav button')) {
-        const mine = labels.includes(button.textContent?.trim() ?? '')
-        if (mine && !button.hasAttribute(MARKER)) button.setAttribute(MARKER, '')
-        else if (!mine && button.hasAttribute(MARKER)) button.removeAttribute(MARKER)
-      }
-    }
-  }
-  sync()
-  // Coalesce bursts (app start-up, streaming replies) into one check per frame;
-  // only element insertions matter, so text updates are not observed.
-  const observer = new MutationObserver(() => {
-    if (frame === 0) frame = requestAnimationFrame(sync)
-  })
-  observer.observe(document.body, { childList: true, subtree: true })
-  return () => {
-    disposed = true
-    if (frame !== 0) cancelAnimationFrame(frame)
-    observer.disconnect()
-    style.remove()
-    document.querySelectorAll(`[${MARKER}]`).forEach(element => element.removeAttribute(MARKER))
-  }
+/** Render the plugin's nav icon at the shell-requested size. */
+export function navIcon({ size }: { size: number; active: boolean }): React.ReactElement {
+  const h = React.createElement
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+  },
+    h('rect', { x: 16, y: 16, width: 6, height: 6, rx: 1 }),
+    h('rect', { x: 2, y: 16, width: 6, height: 6, rx: 1 }),
+    h('rect', { x: 9, y: 2, width: 6, height: 6, rx: 1 }),
+    h('path', { d: 'M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3' }),
+    h('path', { d: 'M12 12V8' }),
+  )
 }

@@ -14,7 +14,7 @@ import { ModelPicker } from './model-picker.ts'
 import { ProviderPicker } from './provider-picker.ts'
 import { Select, selectCss } from './select.ts'
 import { en, zh, type LocaleKey } from './locales.ts'
-import { registerNavIcon } from './nav-icon.ts'
+import { navIcon } from './nav-icon.ts'
 import {
   draftFrom, isProviderId, providerRows, settingsFrom, validate,
   type Draft, type ModelCatalogEntry, type ProviderChoice, type ProviderRow,
@@ -486,11 +486,17 @@ export function apply(ctx: ClientContext): void {
     t = key => en[key]
   }
   const api = createApi(ctx, t)
-  ctx.effect(() => registerNavIcon(zh.nav, en.nav), 'dsh-proxy: settings nav icon')
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'dsh-proxy',
     order: 60,
     label: () => t('nav'),
   }, () => h(ProxySection, { api })))
+  // The settings shell renders this slot beside the section label when a
+  // registration id matches the section id; on shells without the slot the
+  // registration never renders and the default glyph stays.
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon',
+    id: 'dsh-proxy',
+  }, navIcon))
 }
