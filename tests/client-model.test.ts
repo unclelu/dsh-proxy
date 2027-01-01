@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftFrom, providerRows, settingsFrom, splitHosts, validate } from '../src/client/model.ts'
+import { draftFrom, globalHint, providerRows, settingsFrom, splitHosts, validate } from '../src/client/model.ts'
 
 describe('settings page model', () => {
   it('round-trips a stored section', () => {
@@ -48,13 +48,15 @@ describe('settings page model', () => {
     expect(splitHosts('a.example, b.example\nc.example;a.example')).toEqual(['a.example', 'b.example', 'c.example'])
   })
 
-  it('validates only what would apply', () => {
-    expect(validate({ global: { enabled: false, url: 'socks5://x:1', noProxyText: '' }, providers: {} })).toEqual({})
-    const errors = validate({
+  it('never blocks on validation; the global URL problem is a hint (BUG-12)', () => {
+    const bad: Parameters<typeof globalHint>[0] = {
       global: { enabled: true, url: 'socks5://x:1', noProxyText: '' },
       providers: { a: { choice: 'proxy', url: '', models: {} }, b: { choice: 'direct', url: 'nonsense', models: {} } },
-    })
-    expect(Object.keys(errors).sort()).toEqual(['a', 'global'])
+    }
+    expect(validate(bad)).toEqual({})
+    expect(globalHint(bad)).toMatch(/SOCKS/)
+    expect(globalHint({ global: { enabled: false, url: 'socks5://x:1', noProxyText: '' }, providers: {} })).toBeUndefined()
+    expect(globalHint({ global: { enabled: true, url: 'http://127.0.0.1:7890', noProxyText: '' }, providers: {} })).toBeUndefined()
   })
 
   it('round-trips model exceptions', () => {
@@ -102,7 +104,7 @@ describe('settings page model', () => {
     expect(draft.providers.y?.models).toEqual({})
   })
 
-  it('validates proxy-mode entries against the global proxy URL', () => {
+  it('proxy-mode entries never block saving, whatever URLs anyone carries', () => {
     // A valid global URL covers every proxy-mode entry, whatever URLs they carry.
     expect(validate({
       global: { enabled: false, url: 'http://127.0.0.1:7890', noProxyText: '' },
@@ -110,14 +112,14 @@ describe('settings page model', () => {
         a: { choice: 'proxy', url: 'socks5://x:1', models: { m1: { choice: 'proxy', url: 'socks5://x:1', models: {} }, m2: { choice: 'direct', url: 'nonsense', models: {} } } },
       },
     })).toEqual({})
-    // With no global URL, proxy-mode entries (provider and model) surface the global error.
-    const errors = validate({
+    // With no global URL they still save: participation is resolved at
+    // route time with a per-entry hint, never by blocking the form.
+    expect(validate({
       global: { enabled: false, url: '', noProxyText: '' },
       providers: {
         a: { choice: 'proxy', url: '', models: { m1: { choice: 'proxy', url: '', models: {} }, m2: { choice: 'direct', url: 'nonsense', models: {} } } },
       },
-    })
-    expect(Object.keys(errors).sort()).toEqual(['a', 'a/m1'])
+    })).toEqual({})
   })
 
   it('lists registered and configured providers, suggesting the rest', () => {

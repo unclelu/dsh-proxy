@@ -16,7 +16,7 @@ import { Select, selectCss } from './select.ts'
 import { en, zh, type LocaleKey } from './locales.ts'
 import { navIcon } from './nav-icon.ts'
 import {
-  draftFrom, isProviderId, providerRows, settingsFrom, validate,
+  draftFrom, isProviderId, providerRows, settingsFrom, validate, globalHint,
   type Draft, type ModelCatalogEntry, type ProviderChoice, type ProviderRow,
 } from './model.ts'
 
@@ -161,6 +161,7 @@ function ProxySection({ api }: { api: Api }) {
   }, [api, load])
 
   const errors = validate(draft)
+  const hint = globalHint(draft)
   const edit = (update: (next: Draft) => void) => {
     setDraft(previous => {
       const next: Draft = structuredClone(previous)
@@ -261,7 +262,7 @@ function ProxySection({ api }: { api: Api }) {
           style: S.input, value: draft.global.url, placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
           onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { next.global.url = value }) },
         }),
-        errors.global === undefined ? null : h('span', { style: S.error }, t('invalid') + errors.global),
+        hint === undefined ? null : h('span', { style: S.error }, hint),
       ) : null,
       h('label', { style: S.label },
         t('noProxy'),

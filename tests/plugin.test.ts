@@ -195,7 +195,7 @@ describe('@copylee/dsh-proxy', () => {
 
   it('applies a model exception added by a volatile update', async () => {
     const ctx = fakeContext()
-    const live = liveConfig({ global: { enabled: false, url: providerProxy.url, noProxy: [] }, providers: { anthropic: { enabled: true, mode: 'proxy', url: providerProxy.url, models: {} } } })
+    const live = liveConfig({ global: { enabled: true, url: providerProxy.url, noProxy: [] }, providers: { anthropic: { enabled: true, mode: 'proxy', url: providerProxy.url, models: {} } } })
     apply(ctx, live.config)
     await tick()
     await collect(ctx.stream({ provider: 'anthropic', model: 'claude-mini' }, adapterStream('http://api.anthropic.test/')))

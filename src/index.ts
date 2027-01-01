@@ -29,7 +29,16 @@ import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from './typ
 import { acquireFetchRouter } from './fetch-router.ts'
 import { detectSystemProxy } from './system-proxy.ts'
 import { providerModelsRoute, statusRoute, type ModelCatalogService } from './status-route.ts'
-import { GlobalProxyLayer } from './global.ts'
+import { GlobalController } from './global-controller.ts'
+import {
+  computeDesiredGlobalState,
+  needsSystemDetection,
+  normalizeLegacyProvider,
+  resolveEntryRoute,
+  type GlobalState,
+  type NormalizedProvider,
+  type SystemInfoLike,
+} from './semantics.ts'
 import { createRouteTable, modelRouteKey, type RouteTable } from './provider-routes.ts'
 import { DisposableStack } from './disposable-stack.ts'
 
@@ -69,69 +78,50 @@ function snapshot(config: LiveConfig): ProxySettings {
   }
 }
 
-/** Whether any enabled provider- or model-level entry needs system proxy detection. */
-function needsSystemProxy(providers: Readonly<Record<string, ProviderProxyConfig>>): boolean {
-  return Object.values(providers).some(entry =>
-    (entry.enabled && entry.mode === 'system')
-    || Object.values(entry.models ?? {}).some(m => m.enabled !== false && m.mode === 'system'))
-}
-
-/** Resolve `system` entries (provider and model level) to the detected proxy, without mutating the snapshot. */
-function resolveSystemProxyUrls(providers: Readonly<Record<string, ProviderProxyConfig>>, url: string): Record<string, ProviderProxyConfig> {
-  let changed = false
-  const resolved = Object.fromEntries(Object.entries(providers).map(([id, entry]) => {
-    let next = entry
-    if (entry.models !== undefined) {
-      let modelsChanged = false
-      const models = Object.fromEntries(Object.entries(entry.models).map(([modelId, model]) => {
-        if (model.mode !== 'system') return [modelId, model]
-        modelsChanged = true
-        return [modelId, { ...model, mode: 'proxy' as const, url }]
-      }))
-      if (modelsChanged) next = { ...next, models }
-    }
-    if (entry.mode === 'system') next = { ...next, mode: 'proxy' as const, url }
-    if (next !== entry) changed = true
-    return [id, next]
-  }))
-  return changed ? resolved : providers
+/** Normalize every legacy provider entry once per snapshot (design G3). */
+function normalizeProviders(providers: Readonly<Record<string, ProviderProxyConfig>>): Record<string, NormalizedProvider> {
+  return Object.fromEntries(Object.entries(providers).map(([id, entry]) => [id, normalizeLegacyProvider(entry)]))
 }
 
 /**
- * Point every `proxy` entry (provider and model level) at the global proxy
- * URL: per-entry proxy URLs are ignored, so choosing "use proxy" anywhere
- * reuses the one global proxy setting. Runs before system resolution, so
- * `system` entries are untouched here and get the detected proxy afterwards.
- * Returns the original object when nothing changed.
+ * Fold every normalized entry through the truth table into the
+ * effective legacy shape the route table builder consumes: each entry
+ * becomes an explicit proxy route (with its resolved URL) or an
+ * explicit direct route. Model exceptions resolve by their own mode.
  */
-function resolveGlobalProxyUrls(providers: Readonly<Record<string, ProviderProxyConfig>>, globalUrl: string): Record<string, ProviderProxyConfig> {
-  let changed = false
-  const resolved = Object.fromEntries(Object.entries(providers).map(([id, entry]) => {
-    let next = entry
-    if (entry.models !== undefined) {
-      let modelsChanged = false
-      const models = Object.fromEntries(Object.entries(entry.models).map(([modelId, model]) => {
-        if (model.mode !== 'proxy' || model.url === globalUrl) return [modelId, model]
-        modelsChanged = true
-        return [modelId, { ...model, url: globalUrl }]
-      }))
-      if (modelsChanged) next = { ...next, models }
-    }
-    if (entry.mode === 'proxy' && entry.url !== globalUrl) next = { ...next, url: globalUrl }
-    if (next !== entry) changed = true
-    return [id, next]
-  }))
-  return changed ? resolved : providers
+interface EffectiveProviders {
+  providers: Record<string, ProviderProxyConfig>
+  /** Truth-table participation hints, logged once per rebuild. */
+  hints: Array<{ provider: string; model?: string; message: string }>
 }
 
+function effectiveProviders(
+  providers: Readonly<Record<string, NormalizedProvider>>,
+  state: GlobalState,
+  systemInfo: SystemInfoLike | null,
+): EffectiveProviders {
+  const hints: EffectiveProviders["hints"] = []
+  const effectiveEntry = (provider: string, entry: NormalizedProvider | { mode: NormalizedProvider["mode"]; url?: string }, model?: string): ProviderProxyConfig => {
+    const route = resolveEntryRoute(entry.mode, state, systemInfo)
+    if (route.hint !== undefined) hints.push(model === undefined ? { provider, message: route.hint } : { provider, model, message: route.hint })
+    return route.kind === "proxy"
+      ? { enabled: true, mode: "proxy", url: route.url ?? "" }
+      : { enabled: true, mode: "direct", url: "" }
+  }
+  const folded = Object.fromEntries(Object.entries(providers).map(([id, entry]) => {
+    const models = entry.models === undefined ? undefined : Object.fromEntries(
+      Object.entries(entry.models).map(([modelId, model]) => [modelId, effectiveEntry(id, model, modelId)]))
+    return [id, { ...effectiveEntry(id, entry), ...(models === undefined ? {} : { models }) }]
+  }))
+  return { providers: folded, hints }
+}
 export function apply(context: Context, config: LiveConfig): void {
   const ctx = context as unknown as ProxyContext
   const logger = ctx.logger('dsh-proxy')
   // Keep the launch environment separate from proxy variables installed by this plugin.
   const launchEnv = { ...process.env }
   const detect = () => detectSystemProxy({ env: launchEnv })
-  const global = new GlobalProxyLayer({
-    detectSystemProxy: detect,
+  const controller = new GlobalController({
     info: message => { logger.info(message) },
     warn: message => { logger.warn(message) },
   })
@@ -166,32 +156,54 @@ export function apply(context: Context, config: LiveConfig): void {
   let generation = 0
   let stopped = false
   let resolvedKey = ''
-  const reconcile = (): void => {
+  /**
+   * One snapshot per reconciliation: normalize once, detect once (TTL
+   * cached), derive the desired global state and the effective routes,
+   * then let the controller dedup by desired key and the content key
+   * below dedup the route rebuild. Volatile config events force the
+   * rebuild path; the controller still dedups its own transition.
+   */
+  const reconcile = (force = false): void => {
     const settings = snapshot(config)
     const current = ++generation
-    if (needsSystemProxy(settings.providers) || settings.global.mode === 'system') {
-      void detect().then(system => {
-        if (stopped || current !== generation) return
-        const resolved = resolveSystemProxyUrls(
-          resolveGlobalProxyUrls(settings.providers, settings.global.mode === 'system' ? (system?.url ?? '') : settings.global.url),
-          system?.url ?? '',
-        )
-        const key = JSON.stringify(resolved)
-        if (key !== resolvedKey) { resolvedKey = key; updateProviders(resolved) }
-      }).catch(error => logger.warn(`系统代理检测失败：${String(error)}`))
-    } else {
-      resolvedKey = ''
-      updateProviders(resolveGlobalProxyUrls(settings.providers, settings.global.url))
+    const normalized = normalizeProviders(settings.providers)
+    const finish = (hostAvailable: boolean, systemInfo: SystemInfoLike | null): void => {
+      if (stopped || current !== generation) return
+      const desired = computeDesiredGlobalState(settings.global, systemInfo, hostAvailable)
+      const { providers: effective, hints } = effectiveProviders(normalized, desired.state, systemInfo)
+      const key = desired.key + '\n' + JSON.stringify(effective)
+      void controller.transition(desired).catch((error: unknown) => {
+        logger.warn(`全局代理安装失败：${error instanceof Error ? error.message : String(error)}`)
+      })
+      if (!force && key === resolvedKey) return
+      resolvedKey = key
+      for (const hint of hints) logger.warn(hint.model === undefined
+        ? `提供商 ${hint.provider} 的代理未生效：${hint.message}`
+        : `提供商 ${hint.provider} 模型 ${hint.model} 的代理未生效：${hint.message}`)
+      updateProviders(effective)
     }
-    global.apply(settings.global).catch((error: unknown) => {
-      logger.warn(`全局代理安装失败：${error instanceof Error ? error.message : String(error)}`)
-    })
+    const cached = controller.cachedHostAvailable()
+    if (cached === undefined) {
+      // Probe still in flight: assume the host package is present so
+      // routes build synchronously, then re-reconcile once it settles
+      // (a host-missing verdict changes the key and rebuilds direct).
+      void controller.hostAvailable().then(() => { if (!stopped) reconcile(force) })
+    }
+    const hostAvailable = cached ?? true
+    if (hostAvailable && needsSystemDetection(normalized, settings.global)) {
+      void detect().then(
+        systemInfo => finish(hostAvailable, systemInfo),
+        (error: unknown) => { logger.warn(`系统代理检测失败：${String(error)}`); finish(hostAvailable, null) },
+      )
+      return
+    }
+    finish(hostAvailable, null)
   }
 
   ctx.effect(() => {
     reconcile()
-    const stop = ctx.on('loader/volatile-update', () => { reconcile() })
-    const poll = setInterval(() => { const providers = snapshot(config).providers; if (snapshot(config).global.mode === 'system' || needsSystemProxy(providers)) reconcile() }, 30_000)
+    const stop = ctx.on('loader/volatile-update', () => { reconcile(true) })
+    const poll = setInterval(() => { const settings = snapshot(config); if (settings.global.mode === 'system' || needsSystemDetection(normalizeProviders(settings.providers), settings.global)) reconcile() }, 30_000)
     poll.unref?.()
     stack.register(() => stop())
     stack.register(() => clearInterval(poll))
@@ -202,7 +214,7 @@ export function apply(context: Context, config: LiveConfig): void {
       retired.clear()
       await Promise.allSettled(pending.map(routeTable => routeTable.close()))
     })
-    stack.register(() => global.close())
+    stack.register(() => controller.close())
     stack.register(() => table.close())
     return async () => {
       stopped = true

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { detectSystemProxy, pickWindowsProxy } from '../src/system-proxy.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { clearSystemProxyCache, detectSystemProxy, pickWindowsProxy, SYSTEM_PROXY_TTL_MS } from '../src/system-proxy.ts'
 import { isLocalRequest, statusRoute } from '../src/status-route.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
@@ -73,3 +73,34 @@ describe('status bridge', () => {
     expect(statusRoute(async () => null).auth).toBe('required')
   })
 })
+
+describe("system proxy detection cache and key casing", () => {
+  afterEach(() => { vi.useRealTimers(); clearSystemProxyCache() })
+
+  it("reuses one detection inside the TTL and re-detects after it", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2027-01-01T00:00:00Z"))
+    let calls = 0
+    const run = async () => { calls++; return "ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ https=secure:9" }
+    const options = { platform: "win32", env: {}, run }
+    expect(await detectSystemProxy(options)).toEqual({ url: "http://secure:9", source: "Windows system proxy" })
+    expect(await detectSystemProxy(options)).toEqual({ url: "http://secure:9", source: "Windows system proxy" })
+    expect(calls).toBe(1)
+    vi.setSystemTime(Date.now() + SYSTEM_PROXY_TTL_MS + 1)
+    await detectSystemProxy(options)
+    expect(calls).toBe(2)
+  })
+
+  it("keeps distinct run implementations in distinct cache entries", async () => {
+    const a = await detectSystemProxy({ platform: "win32", env: {}, run: async () => "ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ https=a:1" })
+    const b = await detectSystemProxy({ platform: "win32", env: {}, run: async () => "ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ https=b:2" })
+    expect(a?.url).toBe("http://a:1")
+    expect(b?.url).toBe("http://b:2")
+  })
+
+  it("normalizes Windows ProxyServer scheme casing (BUG-11)", () => {
+    expect(pickWindowsProxy("HTTPS=secure:9;HTTP=plain:8")).toBe("secure:9")
+    expect(pickWindowsProxy("Http=plain:8;Https=secure:9")).toBe("secure:9")
+  })
+})
+

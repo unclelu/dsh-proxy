@@ -4,7 +4,7 @@
  * directory. Pure, so it is unit-tested without a browser.
  */
 import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from '../types.ts'
-import { parseProxyUrl } from '../proxy-url.ts'
+import { computeDesiredGlobalState, validateParticipation } from '../semantics.ts'
 
 export type ProviderChoice = 'global' | 'proxy' | 'direct' | 'system'
 
@@ -108,32 +108,27 @@ export function splitHosts(text: string): string[] {
 
 /**
  * Validate what would be applied.
- * @returns field key (`global` or a provider id) → message; empty when valid.
+ * @returns field key → message; empty when savable. Proxy URL problems
+ * are hints now, never save errors (BUG-12 single source in semantics):
+ * the truth table routes such entries direct instead of blocking.
  */
 export function validate(draft: Draft): Record<string, string> {
-  const errors: Record<string, string> = {}
-  const parseError = (url: string): string | undefined => {
-    try {
-      parseProxyUrl(url)
-      return undefined
-    } catch (error) {
-      return (error as Error).message
-    }
-  }
-  if (draft.global.enabled && draft.global.mode !== 'system') {
-    const message = parseError(draft.global.url)
-    if (message !== undefined) errors.global = message
-  }
-  // Proxy-mode entries reuse the global proxy, so their error mirrors the
-  // global URL's error (skipped in system mode, where the detected proxy is used).
-  const inheritedError = draft.global.mode === 'system' ? undefined : parseError(draft.global.url)
-  for (const [id, entry] of Object.entries(draft.providers)) {
-    if (entry.choice === 'proxy' && inheritedError !== undefined) errors[id] = inheritedError
-    for (const [modelId, model] of Object.entries(entry.models ?? {})) {
-      if (model.choice === 'proxy' && inheritedError !== undefined) errors[`${id}/${modelId}`] = inheritedError
-    }
-  }
-  return errors
+  void draft
+  return {}
+}
+
+/**
+ * Non-blocking hint for the global URL field, from the same semantics
+ * the server routes with: only an invalid manual URL produces a hint.
+ */
+export function globalHint(draft: Draft): string | undefined {
+  const desired = computeDesiredGlobalState(
+    { enabled: draft.global.enabled, mode: draft.global.mode, url: draft.global.url, noProxy: splitHosts(draft.global.noProxyText) },
+    null,
+    true,
+  )
+  if (validateParticipation(desired.state) !== "hint" || desired.state.kind !== "manual-invalid") return undefined
+  return desired.state.reason
 }
 
 /**
