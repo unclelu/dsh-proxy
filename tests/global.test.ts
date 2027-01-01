@@ -91,6 +91,26 @@ describe("GlobalController", () => {
     await global.close()
   })
 
+  it("retries the same desired state after a throwing dispose", async () => {
+    let installs = 0
+    let disposeBoom = true
+    const global = controller({
+      loadHttpProxy: async () => ({
+        installProxyFromEnvironment: async () => {
+          installs += 1
+          return async () => {
+            if (disposeBoom) { disposeBoom = false; throw new Error("dispose boom") }
+          }
+        },
+      } as never),
+    })
+    await global.transition(manual(a.url))
+    await expect(global.transition(manual(b.url))).rejects.toThrow(/dispose boom/)
+    await global.transition(manual(b.url))
+    expect(installs).toBe(2)
+    await global.close()
+  })
+
   it("restores the proxy environment snapshot when install throws (BUG-13)", async () => {
     const saved = process.env.HTTP_PROXY
     process.env.HTTP_PROXY = "keep-me"

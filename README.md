@@ -95,7 +95,7 @@ Proxy URLs may be `http://` or `https://`. A bare `127.0.0.1:7890` becomes `http
 ## How it works
 
 - **Global proxy** installs through dsh's own `@deepseek-ai/dsh-http-proxy`, the package the launcher uses for `HTTP(S)_PROXY`. Loopback bypass, `NO_PROXY` matching, `web_fetch` routing, and the proxy environment of spawned tools therefore behave exactly as upstream. Turning it off restores the launch policy.
-- **Per-provider proxy** hooks the `llm/stream` middleware. A provider's model call runs in one async context. The plugin puts that provider's undici `ProxyAgent` (or a direct `Agent`) in an AsyncLocalStorage, and `fetch` uses it inside that context. Other requests are untouched, and concurrent calls to different providers don't interfere.
+- **Per-provider proxy** hooks the `llm/stream` middleware. A provider's model call runs in one async context. The plugin resolves that provider's dispatcher from the pooled host factory (falling back to this package's bundled undici `ProxyAgent`, or a direct `Agent`) and puts it in an AsyncLocalStorage, and `fetch` uses it inside that context. Other requests are untouched, and concurrent calls to different providers don't interfere.
 - **Per-model exceptions** (`providers.<id>.models.<modelId>`) sit above the provider route: an exact, case-sensitive model id match wins over the provider setting. Model discovery (**Fetch available models**) carries no model id, so it always follows the provider-level route. On the settings page, expand a provider row to give individual models their own route: the global proxy, direct, or the system proxy.
 - Both sections are Cordis volatile fields. Saving in Settings fires `loader/volatile-update`, and the plugin switches routes in place without reloading.
 
@@ -111,10 +111,10 @@ Proxy URLs may be `http://` or `https://`. A bare `127.0.0.1:7890` becomes `http
 ## Develop
 
 ```sh
-npm install
-npm run typecheck
-npm test        # global / per-provider / direct routing against local fake proxies
-npm run build   # regenerates lib/ and client/ (commit them)
+corepack pnpm install
+pnpm run typecheck
+pnpm test        # global / per-provider / direct routing against local fake proxies
+pnpm run build   # regenerates lib/ and client/ (commit them)
 ```
 
 Try it in a local dsh: `dsh plugin --profile web add /path/to/dsh-proxy`.

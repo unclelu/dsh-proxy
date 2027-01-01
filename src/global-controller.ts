@@ -9,7 +9,7 @@
  * restores the pre-install proxy environment snapshot (BUG-13).
  */
 import type { DesiredGlobalState } from "./semantics.ts"
-import { redactProxyUrl } from "./proxy-url.ts"
+import { redactProxyUrl, redactUrlCredentials } from "./proxy-url.ts"
 
 type Dispose = () => Promise<void>
 
@@ -98,7 +98,14 @@ export class GlobalController {
     // Dedup first: warnings must never precede the unchanged-key return.
     if (desired.key === this.key) return
     this.key = desired.key
-    await this.releaseCurrent()
+    try {
+      await this.releaseCurrent()
+    } catch (error) {
+      // Release failed before anything new was installed: forget the
+      // key so the same desired state is retried, not deduped away.
+      this.key = undefined
+      throw error
+    }
     const { options } = this
     switch (desired.want.kind) {
       case "off":
@@ -129,14 +136,14 @@ export class GlobalController {
         try {
           this.dispose = await module.installProxyFromEnvironment(
             { get: name => name in values ? { value: values[name]! } : undefined },
-            message => { options.warn(`全局代理：${message}`) },
+            message => { options.warn(`全局代理：${redactUrlCredentials(message)}`) },
           )
         } catch (error) {
           // Deterministic compensation: put the environment back exactly
           // as it was; never retry an install on a cleared environment.
           restoreProxyEnv(snapshot)
           this.key = undefined
-          options.warn(`全局代理安装失败：${error instanceof Error ? error.message : String(error)}`)
+          options.warn(`全局代理安装失败：${redactUrlCredentials(error instanceof Error ? error.message : String(error))}`)
           return
         }
         options.info(`全局代理已启用：${redactProxyUrl(new URL(url))}`)
@@ -152,8 +159,13 @@ export class GlobalController {
   }
 
   private hostModule(): Promise<HttpProxyModule | undefined> {
-    this.modulePromise ??= (this.options.loadHttpProxy ?? loadHostHttpProxy)()
-      .then(module => { this.probedHost = module !== undefined; return module })
+    // A rejected load is evicted (and reported as host-missing) instead
+    // of being cached forever or surfacing as an unhandled rejection
+    // from the constructor's warm-up probe.
+    this.modulePromise ??= (this.options.loadHttpProxy ?? loadHostHttpProxy)().then(
+      module => { this.probedHost = module !== undefined; return module },
+      () => { this.modulePromise = undefined; this.probedHost = false; return undefined },
+    )
     return this.modulePromise
   }
 

@@ -47,12 +47,17 @@ const MAX_ERROR_MESSAGE_CHARS = 256
 async function readBody(req: IncomingMessage, limit: number): Promise<string> {
   const chunks: Buffer[] = []
   let total = 0
+  let oversized = false
+  // Drain (and discard) past the limit instead of throwing mid-stream:
+  // abandoning the request stream destroys the socket, so the 400 could
+  // never reach the client. Memory stays bounded by `limit`.
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
     total += buf.length
-    if (total > limit) throw new Error('BODY_TOO_LARGE')
-    chunks.push(buf)
+    if (total > limit) oversized = true
+    else chunks.push(buf)
   }
+  if (oversized) throw new Error('BODY_TOO_LARGE')
   return Buffer.concat(chunks).toString('utf8')
 }
 

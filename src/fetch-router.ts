@@ -90,8 +90,10 @@ function acquireState(): RouterState {
  */
 export function repackRequest(input: Request, init?: RequestInit): Request {
   const merged = { ...init } as RequestInit & { duplex?: string }
-  const body = merged.body ?? input.body
-  if (body !== null && body !== undefined && merged.duplex === undefined) merged.duplex = 'half'
+  const body = merged.body !== undefined ? merged.body : input.body
+  const streamBody = body instanceof ReadableStream
+    || (body !== null && typeof body === 'object' && Symbol.asyncIterator in body)
+  if (streamBody && merged.duplex === undefined) merged.duplex = 'half'
   return new Request(input, merged as RequestInit)
 }
 
@@ -108,6 +110,7 @@ function requestToInit(request: Request): RequestInit & { duplex?: string } {
     referrer: request.referrer,
     referrerPolicy: request.referrerPolicy,
     integrity: request.integrity,
+    priority: (request as { priority?: "auto" | "high" | "low" }).priority,
     keepalive: request.keepalive,
     signal: request.signal,
   }

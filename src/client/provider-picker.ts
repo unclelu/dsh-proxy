@@ -60,8 +60,8 @@ export function ProviderPicker({ value, options, disabled, label, placeholder, o
       'aria-activedescendant': visible && active >= 0 ? `${id}-${active}` : undefined,
       style: { cursor: 'text' },
       onFocus: () => { place(); setOpen(true) }, onClick: () => { place(); setOpen(true) },
-      onBlur: () => { setOpen(false); setActive(-1) },
-      onChange: (e: React.ChangeEvent<HTMLInputElement>) => { onChange(e.target.value.trim()); setActive(-1); setOpen(true) },
+      onBlur: () => { setOpen(false); setActive(-1); if (value.trim() !== value) onChange(value.trim()) },
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => { onChange(e.target.value); setActive(-1); setOpen(true) },
       onKeyDown: (e: React.KeyboardEvent) => {
         if (e.nativeEvent.isComposing) return
         if (e.key === 'Escape') { e.preventDefault(); setOpen(false); setActive(-1) }

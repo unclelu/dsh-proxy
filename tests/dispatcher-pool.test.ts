@@ -63,4 +63,37 @@ describe('dispatcher pool (G4)', () => {
     await expect(pool.get('http://127.0.0.1:7890')).resolves.toBeUndefined()
     await pool.close()
   })
+
+  it('retries a rejected factory load instead of caching it', async () => {
+    let loads = 0
+    const closed = { count: 0 }
+    const pool = new DispatcherPool({
+      loadFactory: async () => {
+        loads += 1
+        if (loads === 1) throw new Error('load boom')
+        return async () => fakeDispatcher(closed)
+      },
+      warn: () => {},
+    })
+    await expect(pool.get('http://127.0.0.1:7890')).resolves.toBeUndefined()
+    await expect(pool.get('http://127.0.0.1:7890')).resolves.toBeDefined()
+    expect(loads).toBe(2)
+    await pool.close()
+  })
+
+  it('closes dispatchers created while close() is in flight and refuses later gets', async () => {
+    const closed = { count: 0 }
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const pool = new DispatcherPool({
+      loadFactory: async () => async () => { await gate; return fakeDispatcher(closed) },
+    })
+    const pending = pool.get('http://127.0.0.1:7890')
+    const closing = pool.close()
+    release()
+    await pending
+    await closing
+    expect(closed.count).toBe(1)
+    await expect(pool.get('http://127.0.0.1:7890')).resolves.toBeUndefined()
+  })
 })

@@ -429,9 +429,10 @@ window.__ModuleLoader__.load({
 				onBlur: () => {
 					setOpen(false);
 					setActive(-1);
+					if (value.trim() !== value) onChange(value.trim());
 				},
 				onChange: (e) => {
-					onChange(e.target.value.trim());
+					onChange(e.target.value);
 					setActive(-1);
 					setOpen(true);
 				},
@@ -910,6 +911,46 @@ window.__ModuleLoader__.load({
 			};
 		}
 		/**
+		* Resolve one entry mode against the global state — one cell of the
+		* truth table. `system` entries use the detected proxy in every state
+		* except host-missing, where everything is direct.
+		*/
+		function resolveEntryRoute(mode, state, systemInfo) {
+			switch (mode) {
+				case "direct": return { kind: "direct" };
+				case "system":
+					if (state.kind === "host-missing" || systemInfo === null) return { kind: "direct" };
+					return {
+						kind: "proxy",
+						url: systemInfo.url
+					};
+				case "follow-global":
+					if (state.kind === "manual" || state.kind === "system") return {
+						kind: "proxy",
+						url: state.url
+					};
+					return { kind: "direct" };
+				case "global-url":
+					if (state.kind === "manual") return {
+						kind: "proxy",
+						url: state.url
+					};
+					if (state.kind === "off") return {
+						kind: "direct",
+						hint: "全局手动代理未开启"
+					};
+					if (state.kind === "system" || state.kind === "system-unavailable") return {
+						kind: "direct",
+						hint: "需手动模式"
+					};
+					if (state.kind === "manual-invalid") return {
+						kind: "direct",
+						hint: state.reason
+					};
+					return { kind: "direct" };
+			}
+		}
+		/**
 		* How the global manual URL participates in validation display: only a
 		* valid manual URL is "effective"; an invalid one is a hint that never
 		* blocks saving; every other state is silent on the URL field.
@@ -922,7 +963,7 @@ window.__ModuleLoader__.load({
 		// src/client/model.ts
 		function draftEntry(raw) {
 			const url = typeof raw.url === "string" ? raw.url : "";
-			const choice = !(raw.enabled !== false) || raw.mode === "follow-global" ? "global" : raw.mode === "direct" ? "direct" : raw.mode === "system" ? "system" : "proxy";
+			const choice = !(raw.enabled !== false) || raw.mode === "follow-global" ? "global" : raw.mode === "direct" ? "direct" : raw.mode === "system" ? "system" : raw.mode === "proxy" || raw.mode === "global-url" ? "proxy" : "global";
 			const models = {};
 			if (isObject(raw.models)) for (const [modelId, modelRaw] of Object.entries(raw.models)) {
 				if (!isObject(modelRaw)) continue;
@@ -1018,8 +1059,17 @@ window.__ModuleLoader__.load({
 				url: draft.global.url,
 				noProxy: splitHosts(draft.global.noProxyText)
 			}, null, true);
-			if (validateParticipation(desired.state) !== "hint" || desired.state.kind !== "manual-invalid") return void 0;
-			return desired.state.reason;
+			if (desired.state.kind === "manual-invalid") return desired.state.reason;
+			if (validateParticipation(desired.state) === "effective") return void 0;
+			if (!hasProxyChoice(draft.providers)) return void 0;
+			return resolveEntryRoute("global-url", desired.state, null).hint;
+		}
+		function hasProxyChoice(providers) {
+			for (const entry of Object.values(providers)) {
+				if (entry.choice === "proxy") return true;
+				if (hasProxyChoice(entry.models)) return true;
+			}
+			return false;
 		}
 		/**
 		* The providers the page lists: the ones currently registered (configured on
@@ -1055,7 +1105,7 @@ window.__ModuleLoader__.load({
 		*/
 		function isProviderId(text) {
 			const id = text.trim();
-			return id.length >= 1 && id.length <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id);
+			return id.length >= 1 && id.length <= 64 && /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(id);
 		}
 		function isObject(value) {
 			return typeof value === "object" && value !== null && !Array.isArray(value);

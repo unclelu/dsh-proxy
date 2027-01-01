@@ -44,6 +44,12 @@ async function loadHostFactory(): Promise<RouteDispatcherFactory | undefined> {
   }
 }
 
+/** Pool key: canonical URL text, so equivalent spellings share one dispatcher. */
+function canonicalPoolKey(url: string): string {
+  if (url === '') return url
+  try { return new URL(url).href } catch { return url }
+}
+
 function envLookup(values: Record<string, string>): EnvLookupLike {
   return { get: name => name in values ? { value: values[name]! } : undefined }
 }
@@ -52,6 +58,7 @@ export class DispatcherPool {
   private readonly cache = new Map<string, Promise<RouteDispatcher>>()
   private readonly created = new Set<RouteDispatcher>()
   private factoryPromise: Promise<RouteDispatcherFactory | undefined> | undefined
+  private closed = false
   private lastWarnAt = Number.NEGATIVE_INFINITY
 
   constructor(private readonly options: DispatcherPoolOptions = {}) {}
@@ -62,12 +69,14 @@ export class DispatcherPool {
    * cached, so a later call retries.
    */
   get(url: string): Promise<RouteDispatcher | undefined> {
-    let pending = this.cache.get(url)
+    if (this.closed) return Promise.resolve(undefined)
+    const key = canonicalPoolKey(url)
+    let pending = this.cache.get(key)
     if (pending === undefined) {
       pending = this.create(url)
-      this.cache.set(url, pending)
+      this.cache.set(key, pending)
       pending.catch(() => {
-        if (this.cache.get(url) === pending) this.cache.delete(url)
+        if (this.cache.get(key) === pending) this.cache.delete(key)
       })
     }
     return pending.then(
@@ -76,14 +85,22 @@ export class DispatcherPool {
     )
   }
 
-  /** Close every dispatcher created so far (plugin unload). */
+  /**
+   * Close every dispatcher created so far (plugin unload). Creations
+   * still in flight when close() starts are drained too: the loop
+   * repeats until both the cache and the created set stay empty.
+   */
   async close(): Promise<void> {
-    const pending = [...this.cache.values()]
-    this.cache.clear()
-    await Promise.allSettled(pending)
-    const created = [...this.created]
-    this.created.clear()
-    await Promise.allSettled(created.map(dispatcher => (dispatcher as { close?: () => Promise<void> }).close?.()))
+    this.closed = true
+    for (;;) {
+      const pending = [...this.cache.values()]
+      this.cache.clear()
+      await Promise.allSettled(pending)
+      const created = [...this.created]
+      this.created.clear()
+      await Promise.allSettled(created.map(dispatcher => (dispatcher as { close?: () => Promise<void> }).close?.()))
+      if (this.cache.size === 0 && this.created.size === 0) break
+    }
   }
 
   private async create(url: string): Promise<RouteDispatcher> {
@@ -100,7 +117,12 @@ export class DispatcherPool {
   }
 
   private factory(): Promise<RouteDispatcherFactory | undefined> {
-    this.factoryPromise ??= (this.options.loadFactory ?? loadHostFactory)()
+    // Never cache a failed or missing factory load: the next get()
+    // retries instead of pinning this pool to host-missing forever.
+    this.factoryPromise ??= (this.options.loadFactory ?? loadHostFactory)().then(
+      factory => { if (factory === undefined) this.factoryPromise = undefined; return factory },
+      (error: unknown) => { this.factoryPromise = undefined; throw error },
+    )
     return this.factoryPromise
   }
 

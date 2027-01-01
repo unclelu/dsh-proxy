@@ -4,7 +4,7 @@
  * directory. Pure, so it is unit-tested without a browser.
  */
 import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from '../types.ts'
-import { computeDesiredGlobalState, validateParticipation } from '../semantics.ts'
+import { computeDesiredGlobalState, resolveEntryRoute, validateParticipation } from '../semantics.ts'
 
 export type ProviderChoice = 'global' | 'proxy' | 'direct' | 'system'
 
@@ -36,7 +36,11 @@ function draftEntry(raw: Record<string, any>): ProviderDraft {
   const enabled = raw.enabled !== false
   // Canonical follow-global and legacy enabled:false both read as "follow global";
   // canonical global-url and legacy proxy both read as the internal proxy choice.
-  const choice: ProviderChoice = !enabled || raw.mode === 'follow-global' ? 'global' : raw.mode === 'direct' ? 'direct' : raw.mode === 'system' ? 'system' : 'proxy'
+  const choice: ProviderChoice = !enabled || raw.mode === 'follow-global' ? 'global'
+    : raw.mode === 'direct' ? 'direct'
+    : raw.mode === 'system' ? 'system'
+    : (raw.mode === 'proxy' || raw.mode === 'global-url') ? 'proxy'
+    : 'global'
   const models: Record<string, ProviderDraft> = {}
   if (isObject(raw.models)) {
     for (const [modelId, modelRaw] of Object.entries(raw.models)) {
@@ -134,8 +138,20 @@ export function globalHint(draft: Draft): string | undefined {
     null,
     true,
   )
-  if (validateParticipation(desired.state) !== "hint" || desired.state.kind !== "manual-invalid") return undefined
-  return desired.state.reason
+  if (desired.state.kind === "manual-invalid") return desired.state.reason
+  if (validateParticipation(desired.state) === "effective") return undefined
+  // Off / system-mode global states silently direct-fallback `proxy`
+  // choices (truth table): hint when such an entry participates.
+  if (!hasProxyChoice(draft.providers)) return undefined
+  return resolveEntryRoute('global-url', desired.state, null).hint
+}
+
+function hasProxyChoice(providers: Draft['providers']): boolean {
+  for (const entry of Object.values(providers)) {
+    if (entry.choice === 'proxy') return true
+    if (hasProxyChoice(entry.models)) return true
+  }
+  return false
 }
 
 /**
@@ -165,7 +181,7 @@ export function providerRows(
  */
 export function isProviderId(text: string): boolean {
   const id = text.trim()
-  return id.length >= 1 && id.length <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)
+  return id.length >= 1 && id.length <= 64 && /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(id)
 }
 
 function isObject(value: unknown): value is Record<string, any> {

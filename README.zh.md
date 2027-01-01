@@ -95,7 +95,7 @@ providers:
 ## 工作原理
 
 - **全局代理** 通过 dsh 自带的 `@deepseek-ai/dsh-http-proxy` 安装（启动器处理 `HTTP(S)_PROXY` 用的就是它），因此本机回环直连、`NO_PROXY` 匹配、`web_fetch` 的路由判断、子进程的代理环境变量都与官方行为一致。关闭全局代理会恢复启动时的设置。
-- **按提供商代理** 挂在 `llm/stream` 中间件上：该提供商的一次模型调用在一个异步上下文里进行，插件把对应的 undici `ProxyAgent`（或直连 `Agent`）放进 AsyncLocalStorage，`fetch` 在这个上下文里就会使用它；其他请求不受影响，并发的不同提供商请求互不干扰。
+- **按提供商代理** 挂在 `llm/stream` 中间件上：该提供商的一次模型调用在一个异步上下文里进行，插件从连接池（宿主 dispatcher 工厂，包自带 undici `ProxyAgent` 回退，直连时为 `Agent`）解析对应的 dispatcher 放进 AsyncLocalStorage，`fetch` 在这个上下文里就会使用它；其他请求不受影响，并发的不同提供商请求互不干扰。
 - **模型级例外**（`providers.<id>.models.<modelId>`）优先级高于提供商级：模型 id 精确匹配（区分大小写）命中时走例外路由。模型发现（获取可用模型）没有具体模型 id，始终跟随提供商级路由。设置页展开提供商行即可给单个模型设置独立路由：复用全局代理、直连或系统代理。
 - 两部分配置都是 Cordis 的 volatile 字段：设置页保存后，dsh 触发 `loader/volatile-update`，插件原地切换路由，不会重载。
 
@@ -111,10 +111,10 @@ providers:
 ## 开发
 
 ```sh
-npm install
-npm run typecheck
-npm test        # 用本地假代理验证全局 / 提供商 / 直连路由
-npm run build   # 生成 lib/ 与 client/（需提交）
+corepack pnpm install
+pnpm run typecheck
+pnpm test        # 用本地假代理验证全局 / 提供商 / 直连路由
+pnpm run build   # 生成 lib/ 与 client/（需提交）
 ```
 
 在本地 dsh 中调试：`dsh plugin --profile web add /path/to/dsh-proxy`。

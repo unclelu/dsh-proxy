@@ -42,6 +42,7 @@ import {
 import { createRouteTable, modelRouteKey, type RouteTable } from './provider-routes.ts'
 import { DispatcherPool } from './dispatcher-pool.ts'
 import { DisposableStack } from './disposable-stack.ts'
+import { redactUrlCredentials } from './proxy-url.ts'
 
 export { Config } from './config.ts'
 export type { GlobalConfig, GlobalProxyConfig, ModelException, ModelProxyConfig, ProviderConfig, ProviderProxyConfig, ProxySettings } from './types.ts'
@@ -175,7 +176,7 @@ export function apply(context: Context, config: LiveConfig): void {
       const { providers: effective, hints } = effectiveProviders(normalized, desired.state, systemInfo)
       const key = desired.key + '\n' + JSON.stringify(effective)
       void controller.transition(desired).catch((error: unknown) => {
-        logger.warn(`全局代理安装失败：${error instanceof Error ? error.message : String(error)}`)
+        logger.warn(`全局代理安装失败：${redactUrlCredentials(error instanceof Error ? error.message : String(error))}`)
       })
       if (!force && key === resolvedKey) return
       resolvedKey = key
@@ -195,7 +196,7 @@ export function apply(context: Context, config: LiveConfig): void {
     if (hostAvailable && needsSystemDetection(normalized, settings.global)) {
       void detect().then(
         systemInfo => finish(hostAvailable, systemInfo),
-        (error: unknown) => { logger.warn(`系统代理检测失败：${String(error)}`); finish(hostAvailable, null) },
+        (error: unknown) => { logger.warn(`系统代理检测失败：${redactUrlCredentials(String(error))}`); finish(hostAvailable, null) },
       )
       return
     }
@@ -205,7 +206,7 @@ export function apply(context: Context, config: LiveConfig): void {
   ctx.effect(() => {
     reconcile()
     const stop = ctx.on('loader/volatile-update', () => { reconcile(true) })
-    const poll = setInterval(() => { const settings = snapshot(config); if (settings.global.mode === 'system' || needsSystemDetection(normalizeProviders(settings.providers), settings.global)) reconcile() }, 30_000)
+    const poll = setInterval(() => { reconcile() }, 30_000)
     poll.unref?.()
     stack.register(() => stop())
     stack.register(() => clearInterval(poll))

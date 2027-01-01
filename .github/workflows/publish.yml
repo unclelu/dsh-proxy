@@ -30,7 +30,10 @@ jobs:
           cache: pnpm
       - run: npm install -g npm@latest
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/check-versions.mjs
+      - run: node scripts/check-manifest.mjs
       - run: pnpm run typecheck
+      - run: pnpm lint
       - run: pnpm test
       - name: Built output is up to date
         run: |

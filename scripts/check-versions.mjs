@@ -49,7 +49,7 @@ if (existsSync(policyPath)) {
   const policy = readFileSync(policyPath, "utf8");
   const line = policy.split("\n").find((l) => l.includes("LOOPBACK_NO_PROXY")) ?? "";
   const hosts = [...line.matchAll(/["']([A-Za-z0-9_.:-]+)["']/g)].map((m) => m[1]);
-  const pluginText = ["src/provider-routes.ts", "src/fetch-router.ts", "src/global.ts"].filter(existsSync).map((p) => readFileSync(p, "utf8")).join("\n");
+  const pluginText = ["src/provider-routes.ts", "src/fetch-router.ts", "src/dispatcher-pool.ts"].filter(existsSync).map((p) => readFileSync(p, "utf8")).join("\n");
   for (const h of hosts) if (!pluginText.includes(h)) warnings.push(`loopback host ${h} in host policy but not found in plugin sources`);
 } else warnings.push("host policy.ts not readable; loopback drift check skipped");
 

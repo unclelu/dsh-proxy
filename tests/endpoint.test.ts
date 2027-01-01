@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Readable } from 'node:stream'
+import { createServer } from 'node:http'
 import { providerModelsRoute, statusRoute } from '../src/status-route.ts'
 
 function fakeReq(body?: string, chunks?: Buffer[]) {
@@ -41,6 +42,25 @@ describe('endpoint framework (G4, BUG-05)', () => {
     await route.handler(fakeReq(undefined, [Buffer.alloc(17 * 1024)]) as never, res as never, undefined)
     expect(res.status).toBe(400)
     expect(res.body).toContain('请求体过大')
+  })
+
+  it('answers an oversized real HTTP body with 400 instead of destroying the socket', async () => {
+    const route = providerModelsRoute(() => undefined)
+    const server = createServer((req, res) => { void route.handler(req, res, undefined) })
+    await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
+    try {
+      const { port } = server.address() as { port: number }
+      const response = await fetch(`http://127.0.0.1:${port}/`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.alloc(100 * 1024, 'a'),
+      })
+      expect(response.status).toBe(400)
+      expect(await response.text()).toContain('请求体过大')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>(resolve => { server.close(() => resolve()) })
+    }
   })
 
   it('rejects an invalid provider id with 400', async () => {

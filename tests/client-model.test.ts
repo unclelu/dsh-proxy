@@ -59,6 +59,7 @@ describe('settings page model', () => {
     expect(validate(bad)).toEqual({})
     expect(globalHint(bad)).toMatch(/SOCKS/)
     expect(globalHint({ global: { enabled: false, url: 'socks5://x:1', noProxyText: '' }, providers: {} })).toBeUndefined()
+    expect(globalHint({ global: { enabled: false, url: 'http://x:1', noProxyText: '' }, providers: { a: { choice: 'proxy', url: '', models: {} } } })).toBe('全局手动代理未开启')
     expect(globalHint({ global: { enabled: true, url: 'http://127.0.0.1:7890', noProxyText: '' }, providers: {} })).toBeUndefined()
   })
 
@@ -102,7 +103,7 @@ describe('settings page model', () => {
     const draft = draftFrom({ providers: { x: { enabled: true, mode: 'proxy', url: '', models: { good: { mode: 'direct' }, bad: 42, weird: { mode: 'socks', url: 'http://127.0.0.1:1' } } }, y: { models: 'nope' } } })
     expect(draft.providers.x?.models).toEqual({
       good: { choice: 'direct', url: '', models: {} },
-      weird: { choice: 'proxy', url: 'http://127.0.0.1:1', models: {} },
+      weird: { choice: 'global', url: 'http://127.0.0.1:1', models: {} },
     })
     expect(draft.providers.y?.models).toEqual({})
   })
@@ -186,7 +187,7 @@ describe('settings page model', () => {
     expect(isProviderId('a\tb')).toBe(false)
     expect(isProviderId('a\u0007b')).toBe(false)
     expect(isProviderId('a/b')).toBe(false)
-    expect(isProviderId('_lead')).toBe(false)
+    expect(isProviderId('_lead')).toBe(true)
   })
 
   it('reads canonical modes back into drafts', () => {

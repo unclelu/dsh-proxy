@@ -52,6 +52,9 @@ export function redactProxyUrl(url: URL): string {
 /** Mask credentials in URLs embedded in free-text error messages. */
 export function redactUrlCredentials(text: string): string {
   // Greedy [^\s/]* stops at the last '@' before whitespace or '/', so an
-  // unencoded '@' inside the password cannot leak its suffix.
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1***@')
+  // unencoded '@' inside the password cannot leak its suffix. The second
+  // pass masks bare userinfo (`user:password@host`) with no scheme.
+  return text
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1***@')
+    .replace(/[^\s/:@'"<>()[\]{}]+:[^\s/@'"<>()[\]{}]+@/g, '***:***@')
 }

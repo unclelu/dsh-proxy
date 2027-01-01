@@ -76,7 +76,7 @@ async function detectUncached(options: DetectionOptions): Promise<SystemProxy | 
     for (const kind of ['HTTPS', 'HTTP']) {
       const host = field(`${kind}Proxy`)
       if (field(`${kind}Enable`) === '1' && host) {
-        candidates.push({ url: `${host.includes(':') ? `[${host}]` : host}:${field(`${kind}Port`) ?? '80'}`, source: 'macOS system proxy' })
+        candidates.push({ url: `${host.includes(':') ? `[${host}]` : host}:${field(`${kind}Port`) ?? (kind === 'HTTPS' ? '443' : '80')}`, source: 'macOS system proxy' })
       }
     }
   }
