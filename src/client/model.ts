@@ -34,7 +34,9 @@ export interface ProviderRow {
 function draftEntry(raw: Record<string, any>): ProviderDraft {
   const url = typeof raw.url === 'string' ? raw.url : ''
   const enabled = raw.enabled !== false
-  const choice: ProviderChoice = !enabled ? 'global' : raw.mode === 'direct' ? 'direct' : raw.mode === 'system' ? 'system' : 'proxy'
+  // Canonical follow-global and legacy enabled:false both read as "follow global";
+  // canonical global-url and legacy proxy both read as the internal proxy choice.
+  const choice: ProviderChoice = !enabled || raw.mode === 'follow-global' ? 'global' : raw.mode === 'direct' ? 'direct' : raw.mode === 'system' ? 'system' : 'proxy'
   const models: Record<string, ProviderDraft> = {}
   if (isObject(raw.models)) {
     for (const [modelId, modelRaw] of Object.entries(raw.models)) {
@@ -68,26 +70,31 @@ export function draftFrom(value: unknown): Draft {
   return draft
 }
 
+/** Internal draft choice → stored canonical mode (design G5/D6). */
+function canonicalMode(choice: ProviderChoice): 'global-url' | 'direct' | 'system' {
+  return choice === 'direct' ? 'direct' : choice === 'system' ? 'system' : 'global-url'
+}
+
 function modelsFrom(models: Record<string, ProviderDraft>): Record<string, ModelProxyConfig> | undefined {
   const out: Record<string, ModelProxyConfig> = {}
   for (const [modelId, entry] of Object.entries(models)) {
     if (entry.choice === 'global') continue
-    // Proxy-mode entries reuse the global proxy; their own URL is no longer stored.
-    out[modelId] = { enabled: true, mode: entry.choice, url: '' }
+    // Saving writes canonical values only: no enabled/url keys, no legacy proxy mode.
+    out[modelId] = { mode: canonicalMode(entry.choice) }
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Build the section to store. "Follow global" keeps a typed URL as a disabled entry so it is not lost. */
+/** Build the section to store, canonical values only (design G5/D6). A follow-global entry typed with a URL is kept explicit so the provider's presence (and its model exceptions) is not lost; the URL itself is no longer stored. */
 export function settingsFrom(draft: Draft): ProxySettings {
   const providers: Record<string, ProviderProxyConfig> = {}
   for (const [id, entry] of Object.entries(draft.providers)) {
     const url = entry.url.trim()
     const models = modelsFrom(entry.models ?? {})
     if (entry.choice === 'global') {
-      if (url !== '' || models !== undefined) providers[id] = { enabled: false, mode: 'proxy', url, ...(models === undefined ? {} : { models }) }
+      if (url !== '' || models !== undefined) providers[id] = { mode: 'follow-global', ...(models === undefined ? {} : { models }) }
     } else {
-      providers[id] = { enabled: true, mode: entry.choice, url: '', ...(models === undefined ? {} : { models }) }
+      providers[id] = { mode: canonicalMode(entry.choice), ...(models === undefined ? {} : { models }) }
     }
   }
   return {
@@ -151,9 +158,14 @@ export function providerRows(
   return { rows: [...rows.values()], suggestions }
 }
 
-/** A provider id a user may type: what the Models page accepts. */
+/**
+ * A provider id a user may type (design G5/BUG-10): after trimming,
+ * 1-64 chars, letters/digits/.​_- with no whitespace or control
+ * characters; case is allowed (route matching stays exact).
+ */
 export function isProviderId(text: string): boolean {
-  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(text)
+  const id = text.trim()
+  return id.length >= 1 && id.length <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)
 }
 
 function isObject(value: unknown): value is Record<string, any> {

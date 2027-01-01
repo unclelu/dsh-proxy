@@ -36,8 +36,8 @@ Open **Settings → Network proxy**:
 
 | Area | What it does |
 |---|---|
-| Global proxy | Tick **Enabled** and enter the proxy URL. **Hosts that bypass the proxy** takes one host per line and matches subdomains too. `localhost` / `127.0.0.1` are always direct. |
-| Per-provider proxy | Lists configured model providers. Each can be **Follow global**, **Use proxy**, or **Direct**. Add a provider not in the list by typing its id below it (e.g. `deepseek-official`, `anthropic`, `openai`, or a custom Provider ID from the Models page). |
+| Global proxy | Choose **Manual proxy** and enter the proxy URL (or **System proxy** to auto-detect). **Hosts that bypass the proxy** takes one host per line and matches subdomains too. `localhost` / `127.0.0.1` are always direct. |
+| Per-provider proxy | Lists configured model providers. Each can be **Follow global**, **Use proxy**, **Direct**, or **System proxy**. Add a provider not in the list by typing its id below it (e.g. `deepseek-official`, `anthropic`, `openai`, or a custom Provider ID from the Models page). |
 
 **Save** applies to the next request, including **Fetch available models** on the Models page.
 
@@ -77,24 +77,18 @@ The same settings live in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (the W
       noProxy: [internal.example.com]
     providers:
       anthropic:
-        mode: proxy
+        mode: global-url
         models:
           claude-mini: { mode: direct }
       deepseek-official:
         mode: direct
 ```
 
-| Field | Meaning |
-|---|---|
-| `global.enabled` | Turn the global proxy on. Default `false`, which keeps the launch environment's proxy. |
-| `global.url` | Global proxy URL. |
-| `global.noProxy` | Hosts reached directly while the global proxy is on. |
-| `providers.<id>.enabled` | Use this provider's own setting. Default `true`; `false` follows the global route. |
-| `providers.<id>.mode` | `proxy` (reuse the global proxy) or `direct` (bypass every proxy, the global one included). |
-| `providers.<id>.url` | Deprecated: proxy mode always uses the global proxy URL; kept only for compatibility. |
-| `providers.<id>.models.<modelId>.enabled` | Whether this model exception is on. Default `true`; `false` means no exception. |
-| `providers.<id>.models.<modelId>.mode` | `proxy` (reuse the global proxy) / `direct` / `system`. |
-| `providers.<id>.models.<modelId>.url` | Deprecated: proxy mode always uses the global proxy URL; kept only for compatibility. |
+Full field reference: [docs/config-reference.md](docs/config-reference.md) (generated from the Schema in `src/config.ts`).
+
+Mode values: `follow-global` (defer to the layer above), `global-url` (the manual global URL; direct while the global proxy is off), `direct` (bypass every proxy), and `system` (the detected system proxy). A provider-level `enabled: false` does not disable its model exceptions.
+
+Migration: the legacy mode value `proxy` still reads as `global-url`, and legacy `enabled: false` still reads as `follow-global`; both are accepted for one release and marked deprecated in the reference. Provider/model `url` fields were removed from the Schema (residual values in old files are ignored). The settings page writes canonical values only.
 
 Proxy URLs may be `http://` or `https://`. A bare `127.0.0.1:7890` becomes `http://127.0.0.1:7890`. Credentials go in the URL: `http://user:password@host:port`.
 
@@ -124,6 +118,8 @@ npm run build   # regenerates lib/ and client/ (commit them)
 ```
 
 Try it in a local dsh: `dsh plugin --profile web add /path/to/dsh-proxy`.
+
+Full project audit (structure, security, dependencies, bugs — 2027-01-01): [docs/audit-2027-01-01-dsh-proxy.md](docs/audit-2027-01-01-dsh-proxy.md).
 
 ## License
 

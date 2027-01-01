@@ -49,14 +49,14 @@ export function createRouteTable(providers: Readonly<Record<string, ProviderProx
     getDispatcher: () => pool.get(poolKey),
   })
   const issues: RouteIssue[] = []
-  const addRoute = (routeKey: string, cfg: { mode: string; url: string }, issue: { provider: string; model?: string }): void => {
+  const addRoute = (routeKey: string, cfg: { mode: string; url?: string }, issue: { provider: string; model?: string }): void => {
     if (cfg.mode === 'direct') {
       routes.set(routeKey, route('', '直连'))
       return
     }
     let url: URL
     try {
-      url = parseProxyUrl(cfg.url)
+      url = parseProxyUrl(cfg.url ?? '')
     } catch (error) {
       issues.push({ ...issue, message: (error as Error).message })
       return

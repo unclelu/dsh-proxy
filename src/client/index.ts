@@ -135,7 +135,9 @@ function ProxySection({ api }: { api: Api }) {
     return () => clearInterval(timer)
   }, [needsSystem, refreshSystem])
   const dirtyRef = React.useRef(false)
-  dirtyRef.current = dirty
+  // dirtyRef mirrors `dirty` on event paths only (load/edit/save/reset
+  // below); assigning it during render would make the load callback's
+  // stale-draft guard depend on render timing.
 
   const load = React.useCallback(async (resetDraft: boolean) => {
     try {
@@ -147,6 +149,7 @@ function ProxySection({ api }: { api: Api }) {
       if (resetDraft || !dirtyRef.current) {
         setDraft(draftFrom(result.view?.value))
         setDirty(false)
+        dirtyRef.current = false
       }
       setStatus('ready')
     } catch (error) {
@@ -169,6 +172,7 @@ function ProxySection({ api }: { api: Api }) {
       return next
     })
     setDirty(true)
+    dirtyRef.current = true
     setMessage(null)
   }
 
@@ -208,6 +212,7 @@ function ProxySection({ api }: { api: Api }) {
       await api.save(draft, view.revision)
       setMessage({ kind: 'ok', text: t('saved') })
       setDirty(false)
+      dirtyRef.current = false
       await load(true)
     } catch (error) {
       setMessage({ kind: 'error', text: t('saveFailed') + (error as Error).message })
@@ -411,7 +416,7 @@ function ProxySection({ api }: { api: Api }) {
       }, saving ? t('saving') : t('save')),
       h('button', {
         type: 'button', style: S.secondary, disabled: !dirty || saving,
-        onClick: () => { setDraft(draftFrom(view?.value)); setDirty(false); setMessage(null) },
+        onClick: () => { setDraft(draftFrom(view?.value)); setDirty(false); dirtyRef.current = false; setMessage(null) },
       }, t('discard')),
       dirty ? h('span', { style: S.hint }, t('unsaved')) : null,
       message === null ? null : h('span', { style: message.kind === 'ok' ? S.ok : S.error }, message.text),

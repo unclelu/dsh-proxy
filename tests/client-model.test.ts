@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { draftFrom, globalHint, providerRows, settingsFrom, splitHosts, validate } from '../src/client/model.ts'
+import { draftFrom, globalHint, isProviderId, providerRows, settingsFrom, splitHosts, validate } from '../src/client/model.ts'
 
 describe('settings page model', () => {
   it('round-trips a stored section', () => {
@@ -17,13 +17,13 @@ describe('settings page model', () => {
       deepseek: { choice: 'direct', url: '', models: {} },
       parked: { choice: 'global', url: 'http://127.0.0.1:1', models: {} },
     })
-    // Proxy-mode entries no longer store their own URL: they reuse the global proxy.
+    // Saving writes canonical values only: no enabled/url keys, no legacy proxy mode (G5).
     expect(settingsFrom(draft)).toEqual({
       global: stored.global,
       providers: {
-        anthropic: { enabled: true, mode: 'proxy', url: '' },
-        deepseek: { enabled: true, mode: 'direct', url: '' },
-        parked: { enabled: false, mode: 'proxy', url: 'http://127.0.0.1:1' },
+        anthropic: { mode: 'global-url' },
+        deepseek: { mode: 'direct' },
+        parked: { mode: 'follow-global' },
       },
     })
   })
@@ -40,7 +40,10 @@ describe('settings page model', () => {
   it('round-trips system mode without requiring a manual URL', () => {
     const stored = { global: { enabled: true, mode: 'system', url: '', noProxy: [] }, providers: { openai: { enabled: true, mode: 'system', url: '' } } }
     const draft = draftFrom(stored)
-    expect(settingsFrom(draft)).toEqual(stored)
+    expect(settingsFrom(draft)).toEqual({
+      global: stored.global,
+      providers: { openai: { mode: 'system' } },
+    })
     expect(validate(draft)).toEqual({})
   })
 
@@ -84,13 +87,13 @@ describe('settings page model', () => {
       global: { enabled: false, url: '', noProxy: [] },
       providers: {
         openai: {
-          enabled: true, mode: 'proxy', url: '',
+          mode: 'global-url',
           models: {
-            'gpt-5-mini': { enabled: true, mode: 'direct', url: '' },
-            'gpt-4.1-mini': { enabled: true, mode: 'system', url: '' },
+            'gpt-5-mini': { mode: 'direct' },
+            'gpt-4.1-mini': { mode: 'system' },
           },
         },
-        anthropic: { enabled: false, mode: 'proxy', url: '', models: { 'claude-mini': { enabled: true, mode: 'proxy', url: '' } } },
+        anthropic: { mode: 'follow-global', models: { 'claude-mini': { mode: 'global-url' } } },
       },
     })
   })
@@ -135,5 +138,67 @@ describe('settings page model', () => {
       ],
       suggestions: [{ id: 'anthropic', name: 'Anthropic' }],
     })
+  })
+
+  it('writes only canonical values on save (G5)', () => {
+    const settings = settingsFrom({
+      global: { enabled: false, url: 'http://127.0.0.1:7890', noProxyText: '' },
+      providers: {
+        a: { choice: 'proxy', url: 'http://127.0.0.1:9999', models: { m: { choice: 'system', url: 'x', models: {} }, off: { choice: 'global', url: '', models: {} } } },
+        b: { choice: 'direct', url: 'http://127.0.0.1:9999', models: {} },
+        c: { choice: 'global', url: 'http://127.0.0.1:9999', models: {} },
+      },
+    })
+    const canonical = ['follow-global', 'global-url', 'direct', 'system']
+    for (const entry of Object.values(settings.providers)) {
+      expect(entry).not.toHaveProperty('enabled')
+      expect(entry).not.toHaveProperty('url')
+      expect(canonical).toContain(entry.mode)
+      for (const model of Object.values(entry.models ?? {})) {
+        expect(model).not.toHaveProperty('enabled')
+        expect(model).not.toHaveProperty('url')
+        expect(canonical).toContain(model.mode)
+      }
+    }
+    // follow-global model drafts do not materialize as exceptions
+    expect(settings.providers.a?.models).toEqual({ m: { mode: 'system' } })
+    expect(settings.providers.c).toEqual({ mode: 'follow-global' })
+  })
+
+  it('saves a global-url entry while the global proxy is off (BUG-12)', () => {
+    const draft: Parameters<typeof settingsFrom>[0] = {
+      global: { enabled: false, url: 'http://127.0.0.1:7890', noProxyText: '' },
+      providers: { a: { choice: 'proxy', url: '', models: {} } },
+    }
+    expect(validate(draft)).toEqual({})
+    expect(settingsFrom(draft).providers.a).toEqual({ mode: 'global-url' })
+  })
+
+  it('accepts provider ids trimmed, any case, 1-64 chars, no whitespace or controls (BUG-10)', () => {
+    expect(isProviderId('OpenAI')).toBe(true)
+    expect(isProviderId('  OpenAI  ')).toBe(true)
+    expect(isProviderId('a')).toBe(true)
+    expect(isProviderId('a'.repeat(64))).toBe(true)
+    expect(isProviderId('a'.repeat(65))).toBe(false)
+    expect(isProviderId('')).toBe(false)
+    expect(isProviderId('   ')).toBe(false)
+    expect(isProviderId('a b')).toBe(false)
+    expect(isProviderId('a\tb')).toBe(false)
+    expect(isProviderId('a\u0007b')).toBe(false)
+    expect(isProviderId('a/b')).toBe(false)
+    expect(isProviderId('_lead')).toBe(false)
+  })
+
+  it('reads canonical modes back into drafts', () => {
+    const draft = draftFrom({ providers: {
+      a: { mode: 'follow-global' },
+      b: { mode: 'global-url' },
+      c: { mode: 'direct' },
+      d: { mode: 'system' },
+    } })
+    expect(draft.providers.a?.choice).toBe('global')
+    expect(draft.providers.b?.choice).toBe('proxy')
+    expect(draft.providers.c?.choice).toBe('direct')
+    expect(draft.providers.d?.choice).toBe('system')
   })
 })

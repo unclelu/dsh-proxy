@@ -36,8 +36,8 @@ dsh plugin --profile web add github:unclelu/dsh-proxy
 
 | 区域 | 说明 |
 |---|---|
-| 全局代理 | 勾选「启用」，填写代理地址（如 `http://127.0.0.1:7890`）。「不走代理的主机」每行一个，会同时匹配子域名；`localhost` / `127.0.0.1` 始终直连。 |
-| 按提供商代理 | 列出已配置的模型提供商，每个可选「跟随全局 / 使用代理 / 直连」。未列出的提供商可以在下方输入 id 添加（如 `deepseek-official`、`anthropic`、`openai`，或你在「模型」页自定义的 Provider ID）。 |
+| 全局代理 | 选择「手动代理」并填写代理地址（如 `http://127.0.0.1:7890`，或选「系统代理」自动检测）。「不走代理的主机」每行一个，会同时匹配子域名；`localhost` / `127.0.0.1` 始终直连。 |
+| 按提供商代理 | 列出已配置的模型提供商，每个可选「跟随全局 / 使用代理 / 直连 / 系统代理」。未列出的提供商可以在下方输入 id 添加（如 `deepseek-official`、`anthropic`、`openai`，或你在「模型」页自定义的 Provider ID）。 |
 
 点「保存」后立即对后续请求生效，包括「模型」页的「获取可用模型」。
 
@@ -77,24 +77,18 @@ providers:
       noProxy: [internal.example.com]
     providers:
       anthropic:
-        mode: proxy
+        mode: global-url
         models:
           claude-mini: { mode: direct }
       deepseek-official:
         mode: direct
 ```
 
-| 字段 | 说明 |
-|---|---|
-| `global.enabled` | 是否启用全局代理，默认 `false`（沿用启动环境变量）。 |
-| `global.url` | 全局代理地址。 |
-| `global.noProxy` | 全局代理下直连的主机列表。 |
-| `providers.<id>.enabled` | 是否启用该提供商的单独设置，默认 `true`；`false` 时跟随全局。 |
-| `providers.<id>.mode` | `proxy`（复用全局代理）或 `direct`（强制直连，连全局代理也绕过）。 |
-| `providers.<id>.url` | 已作废：代理模式统一复用全局代理地址，仅为兼容保留。 |
-| `providers.<id>.models.<modelId>.enabled` | 该模型例外是否启用，默认 `true`；`false` 视为无例外。 |
-| `providers.<id>.models.<modelId>.mode` | `proxy`（复用全局代理）/ `direct` / `system`。 |
-| `providers.<id>.models.<modelId>.url` | 已作废：代理模式统一复用全局代理地址，仅为兼容保留。 |
+完整字段参考：[docs/config-reference.md](docs/config-reference.md)（由 `src/config.ts` 的 Schema 自动生成）。
+
+模式取值：`follow-global`（跟随上一层）、`global-url`（使用全局手动代理地址，全局关闭时按直连）、`direct`（强制直连）、`system`（系统代理）。提供商层 `enabled: false` 不禁用其模型例外。
+
+迁移说明：旧模式值 `proxy` 仍按 `global-url` 读取，旧的 `enabled: false` 仍按 `follow-global` 读取，二者仅保留一个版本并在参考中标为已废弃；provider/model 的 `url` 字段已从 Schema 删除（旧文件中的残留值会被忽略）。设置页保存时只写规范值。
 
 代理地址支持 `http://` 和 `https://`，可以写成 `127.0.0.1:7890`（自动补 `http://`），需要认证时写 `http://user:password@host:port`。
 
@@ -124,6 +118,8 @@ npm run build   # 生成 lib/ 与 client/（需提交）
 ```
 
 在本地 dsh 中调试：`dsh plugin --profile web add /path/to/dsh-proxy`。
+
+全面审计报告（结构完整性、安全、依赖、缺陷，2027-01-01）：[docs/audit-2027-01-01-dsh-proxy.md](docs/audit-2027-01-01-dsh-proxy.md)。
 
 ## 许可证
 
