@@ -21,19 +21,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v5.0.0
       - uses: actions/setup-node@v4
         with:
           # Trusted publishing needs npm >= 11.5.1; Node 24 ships npm 11.
           node-version: 24
           registry-url: https://registry.npmjs.org
-          cache: npm
+          cache: pnpm
       - run: npm install -g npm@latest
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm test
       - name: Built output is up to date
         run: |
-          npm run build
+          pnpm run build
           git diff --exit-code -- lib client
 
       - name: Check version

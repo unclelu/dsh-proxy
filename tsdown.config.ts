@@ -10,7 +10,7 @@ export default defineConfig([
     outDir: 'lib',
     format: 'esm',
     platform: 'node',
-    target: 'node22',
+    target: 'node24',
     dts: true,
     clean: true,
     fixedExtension: false,
