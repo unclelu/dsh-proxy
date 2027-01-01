@@ -7,5 +7,11 @@ export default defineConfig({
     // The plugin swaps process-wide transport state; keep files sequential.
     fileParallelism: false,
     testTimeout: 15_000,
+    coverage: {
+      provider: 'v8',
+      include: ['src/**'],
+      exclude: ['src/client/**'],
+      thresholds: { lines: 80 },
+    },
   },
 })

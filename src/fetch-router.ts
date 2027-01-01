@@ -89,7 +89,7 @@ function acquireState(): RouterState {
  * list (BUG-06). A streamed body needs `duplex: 'half'` to be cloneable.
  */
 export function repackRequest(input: Request, init?: RequestInit): Request {
-  const merged = { ...(init ?? {}) } as RequestInit & { duplex?: string }
+  const merged = { ...init } as RequestInit & { duplex?: string }
   const body = merged.body ?? input.body
   if (body !== null && body !== undefined && merged.duplex === undefined) merged.duplex = 'half'
   return new Request(input, merged as RequestInit)

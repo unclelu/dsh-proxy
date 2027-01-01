@@ -101,6 +101,7 @@ window.__ModuleLoader__.load({
 			window.addEventListener(EVENT, paint);
 			window.addEventListener("storage", paint);
 			return () => {
+				document.removeEventListener("DOMContentLoaded", paint);
 				window.removeEventListener(EVENT, paint);
 				window.removeEventListener("storage", paint);
 			};
@@ -855,10 +856,73 @@ window.__ModuleLoader__.load({
 			if (url.pathname !== "" && url.pathname !== "/" || url.search !== "" || url.hash !== "") throw new ProxyUrlError("代理地址不能包含路径、查询参数或片段");
 			return url;
 		}
+		// src/semantics.ts
+		function cleanHosts(hosts) {
+			return hosts.map((host) => host.trim()).filter(Boolean);
+		}
+		/**
+		* Derive the desired global state from one snapshot. Pure: the caller
+		* supplies the (possibly cached) system detection and host availability.
+		*/
+		function computeDesiredGlobalState(global, systemInfo, hostAvailable) {
+			const noProxy = cleanHosts(global.noProxy ?? []);
+			let state;
+			if (!hostAvailable) state = { kind: "host-missing" };
+			else if (!global.enabled) state = { kind: "off" };
+			else if (global.mode === "system") state = systemInfo === null ? { kind: "system-unavailable" } : {
+				kind: "system",
+				url: systemInfo.url
+			};
+			else {
+				const url = global.url.trim();
+				if (url === "") state = {
+					kind: "manual-invalid",
+					reason: "全局代理地址为空"
+				};
+				else try {
+					state = {
+						kind: "manual",
+						url: parseProxyUrl(url).href.replace(/\/$/, "")
+					};
+				} catch (error) {
+					state = {
+						kind: "manual-invalid",
+						reason: error.message
+					};
+				}
+			}
+			const want = state.kind === "manual" ? {
+				kind: "install",
+				url: state.url,
+				noProxy
+			} : state.kind === "system" ? {
+				kind: "install",
+				url: state.url,
+				noProxy
+			} : state.kind === "manual-invalid" ? {
+				kind: "manual-invalid",
+				reason: state.reason
+			} : state.kind === "host-missing" ? { kind: "host-missing" } : state.kind === "system-unavailable" ? { kind: "system-unavailable" } : { kind: "off" };
+			return {
+				key: JSON.stringify([state, want.kind === "install" ? want.noProxy : []]),
+				state,
+				want
+			};
+		}
+		/**
+		* How the global manual URL participates in validation display: only a
+		* valid manual URL is "effective"; an invalid one is a hint that never
+		* blocks saving; every other state is silent on the URL field.
+		*/
+		function validateParticipation(state) {
+			if (state.kind === "manual") return "effective";
+			if (state.kind === "manual-invalid") return "hint";
+			return "silent";
+		}
 		// src/client/model.ts
 		function draftEntry(raw) {
 			const url = typeof raw.url === "string" ? raw.url : "";
-			const choice = !(raw.enabled !== false) ? "global" : raw.mode === "direct" ? "direct" : raw.mode === "system" ? "system" : "proxy";
+			const choice = !(raw.enabled !== false) || raw.mode === "follow-global" ? "global" : raw.mode === "direct" ? "direct" : raw.mode === "system" ? "system" : "proxy";
 			const models = {};
 			if (isObject(raw.models)) for (const [modelId, modelRaw] of Object.entries(raw.models)) {
 				if (!isObject(modelRaw)) continue;
@@ -892,19 +956,19 @@ window.__ModuleLoader__.load({
 			}
 			return draft;
 		}
+		/** Internal draft choice → stored canonical mode (design G5/D6). */
+		function canonicalMode(choice) {
+			return choice === "direct" ? "direct" : choice === "system" ? "system" : "global-url";
+		}
 		function modelsFrom(models) {
 			const out = {};
 			for (const [modelId, entry] of Object.entries(models)) {
 				if (entry.choice === "global") continue;
-				out[modelId] = {
-					enabled: true,
-					mode: entry.choice,
-					url: ""
-				};
+				out[modelId] = { mode: canonicalMode(entry.choice) };
 			}
 			return Object.keys(out).length > 0 ? out : void 0;
 		}
-		/** Build the section to store. "Follow global" keeps a typed URL as a disabled entry so it is not lost. */
+		/** Build the section to store, canonical values only (design G5/D6). A follow-global entry typed with a URL is kept explicit so the provider's presence (and its model exceptions) is not lost; the URL itself is no longer stored. */
 		function settingsFrom(draft) {
 			const providers = {};
 			for (const [id, entry] of Object.entries(draft.providers)) {
@@ -912,15 +976,11 @@ window.__ModuleLoader__.load({
 				const models = modelsFrom(entry.models ?? {});
 				if (entry.choice === "global") {
 					if (url !== "" || models !== void 0) providers[id] = {
-						enabled: false,
-						mode: "proxy",
-						url,
+						mode: "follow-global",
 						...models === void 0 ? {} : { models }
 					};
 				} else providers[id] = {
-					enabled: true,
-					mode: entry.choice,
-					url: "",
+					mode: canonicalMode(entry.choice),
 					...models === void 0 ? {} : { models }
 				};
 			}
@@ -940,28 +1000,26 @@ window.__ModuleLoader__.load({
 		}
 		/**
 		* Validate what would be applied.
-		* @returns field key (`global` or a provider id) → message; empty when valid.
+		* @returns field key → message; empty when savable. Proxy URL problems
+		* are hints now, never save errors (BUG-12 single source in semantics):
+		* the truth table routes such entries direct instead of blocking.
 		*/
 		function validate(draft) {
-			const errors = {};
-			const parseError = (url) => {
-				try {
-					parseProxyUrl(url);
-					return;
-				} catch (error) {
-					return error.message;
-				}
-			};
-			if (draft.global.enabled && draft.global.mode !== "system") {
-				const message = parseError(draft.global.url);
-				if (message !== void 0) errors.global = message;
-			}
-			const inheritedError = draft.global.mode === "system" ? void 0 : parseError(draft.global.url);
-			for (const [id, entry] of Object.entries(draft.providers)) {
-				if (entry.choice === "proxy" && inheritedError !== void 0) errors[id] = inheritedError;
-				for (const [modelId, model] of Object.entries(entry.models ?? {})) if (model.choice === "proxy" && inheritedError !== void 0) errors[`${id}/${modelId}`] = inheritedError;
-			}
-			return errors;
+			return {};
+		}
+		/**
+		* Non-blocking hint for the global URL field, from the same semantics
+		* the server routes with: only an invalid manual URL produces a hint.
+		*/
+		function globalHint(draft) {
+			const desired = computeDesiredGlobalState({
+				enabled: draft.global.enabled,
+				mode: draft.global.mode,
+				url: draft.global.url,
+				noProxy: splitHosts(draft.global.noProxyText)
+			}, null, true);
+			if (validateParticipation(desired.state) !== "hint" || desired.state.kind !== "manual-invalid") return void 0;
+			return desired.state.reason;
 		}
 		/**
 		* The providers the page lists: the ones currently registered (configured on
@@ -990,9 +1048,14 @@ window.__ModuleLoader__.load({
 				suggestions
 			};
 		}
-		/** A provider id a user may type: what the Models page accepts. */
+		/**
+		* A provider id a user may type (design G5/BUG-10): after trimming,
+		* 1-64 chars, letters/digits/._- with no whitespace or control
+		* characters; case is allowed (route matching stays exact).
+		*/
 		function isProviderId(text) {
-			return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(text);
+			const id = text.trim();
+			return id.length >= 1 && id.length <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id);
 		}
 		function isObject(value) {
 			return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1234,7 +1297,6 @@ window.__ModuleLoader__.load({
 				return () => clearInterval(timer);
 			}, [needsSystem, refreshSystem]);
 			const dirtyRef = react.useRef(false);
-			dirtyRef.current = dirty;
 			const load = react.useCallback(async (resetDraft) => {
 				try {
 					const result = await api.load();
@@ -1245,6 +1307,7 @@ window.__ModuleLoader__.load({
 					if (resetDraft || !dirtyRef.current) {
 						setDraft(draftFrom(result.view?.value));
 						setDirty(false);
+						dirtyRef.current = false;
 					}
 					setStatus("ready");
 				} catch (error) {
@@ -1262,6 +1325,7 @@ window.__ModuleLoader__.load({
 				});
 			}, [api, load]);
 			const errors = validate(draft);
+			const hint = globalHint(draft);
 			const edit = (update) => {
 				setDraft((previous) => {
 					const next = structuredClone(previous);
@@ -1269,6 +1333,7 @@ window.__ModuleLoader__.load({
 					return next;
 				});
 				setDirty(true);
+				dirtyRef.current = true;
 				setMessage(null);
 			};
 			const loadCatalog = react.useCallback(async (providerId) => {
@@ -1344,6 +1409,7 @@ window.__ModuleLoader__.load({
 						text: t("saved")
 					});
 					setDirty(false);
+					dirtyRef.current = false;
 					await load(true);
 				} catch (error) {
 					setMessage({
@@ -1410,7 +1476,7 @@ window.__ModuleLoader__.load({
 						next.global.url = value;
 					});
 				}
-			}), errors.global === void 0 ? null : h("span", { style: S.error }, t("invalid") + errors.global)) : null, h("label", { style: S.label }, t("noProxy"), h("textarea", {
+			}), hint === void 0 ? null : h("span", { style: S.error }, hint)) : null, h("label", { style: S.label }, t("noProxy"), h("textarea", {
 				style: {
 					...S.input,
 					minHeight: 64,
@@ -1655,6 +1721,7 @@ window.__ModuleLoader__.load({
 				onClick: () => {
 					setDraft(draftFrom(view?.value));
 					setDirty(false);
+					dirtyRef.current = false;
 					setMessage(null);
 				}
 			}, t("discard")), dirty ? h("span", { style: S.hint }, t("unsaved")) : null, message === null ? null : h("span", { style: message.kind === "ok" ? S.ok : S.error }, message.text)), h(AccentPicker, {

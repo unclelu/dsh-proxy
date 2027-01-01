@@ -121,6 +121,14 @@ npm run build   # 生成 lib/ 与 client/（需提交）
 
 全面审计报告（结构完整性、安全、依赖、缺陷，2027-01-01）：[docs/audit-2027-01-01-dsh-proxy.md](docs/audit-2027-01-01-dsh-proxy.md)。
 
+## 发布说明（0.5.0）
+
+0.5.0 为结构重构版本（见「开发」节链接的审计报告）。对既有用户行为不变，以下三点例外：
+
+- **engines.dsh 上界收紧**：`^0.4.0-rc.1 || ^0.4.1-alpha.1` 只允许 DSH < 0.5.0；DSH 0.5.0 发布后需本插件新版本放宽范围，旧版 DSH 不受影响。
+- **配置单向迁移**：设置页保存只写规范模式值（`follow-global` / `global-url` / `direct` / `system`）；降级到 0.5.0 之前的版本时，旧 Schema 读到这些值会抛 `ValidationError`，降级前需先删除或重置相关条目。
+- **Node 24**：0.5.0 保留包自带 undici 回退；能否删除直接 undici 依赖以 CI 的 Node 24 腿 spike 测试结果为准，不以本地运行结果为准。
+
 ## 许可证
 
 MIT

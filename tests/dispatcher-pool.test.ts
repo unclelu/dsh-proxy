@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { DispatcherPool, type RouteDispatcher } from '../src/dispatcher-pool.ts'
 
 function fakeDispatcher(closed: { count: number }): RouteDispatcher {

@@ -121,6 +121,14 @@ Try it in a local dsh: `dsh plugin --profile web add /path/to/dsh-proxy`.
 
 Full project audit (structure, security, dependencies, bugs — 2027-01-01): [docs/audit-2027-01-01-dsh-proxy.md](docs/audit-2027-01-01-dsh-proxy.md).
 
+## Release notes (0.5.0)
+
+0.5.0 is a structural refactor release (see the audit report linked under Develop). Behaviour for existing users is unchanged except:
+
+- **engines.dsh upper bound tightened**: `^0.4.0-rc.1 || ^0.4.1-alpha.1` admits only DSH < 0.5.0. When DSH 0.5.0 ships, this plugin needs a new release to widen the range; older DSH versions keep working.
+- **One-way config migration**: the settings page now writes canonical mode values (`follow-global` / `global-url` / `direct` / `system`). Downgrading to a pre-0.5.0 build with such a config file makes the old Schema throw a `ValidationError` (unknown enum value); remove or reset those entries before downgrading.
+- **Node 24**: 0.5.0 keeps the bundled-undici fallback. Whether the direct undici dependency can be dropped rests on the CI Node 24 leg of the dispatcher spike test, not on local runs.
+
 ## License
 
 MIT

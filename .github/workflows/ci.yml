@@ -20,9 +20,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/check-versions.mjs
       - run: pnpm run typecheck
+      - run: pnpm lint
       # Spike gate (Task 4): tests/spike-node24-dispatcher.test.ts must pass on the Node 24
       # leg before Task 6 may remove the direct undici dependency; a red 24 leg means fallback.
-      - run: pnpm test
+      # Coverage gate (Task 8): lines >= 80 (vitest.config.ts thresholds).
+      - run: pnpm test:coverage
       - name: Built output is up to date
         run: |
           pnpm run build

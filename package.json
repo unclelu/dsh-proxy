@@ -1,6 +1,6 @@
 {
   "name": "@copylee/dsh-proxy",
-  "version": "0.4.10",
+  "version": "0.5.0",
   "description": "DeepSeek Harness 代理插件：在设置中配置全局 HTTP(S) 代理，或为单个 LLM 提供商单独配置代理 / 直连",
   "icon": "assets/icon.svg",
   "keywords": [
@@ -64,6 +64,8 @@
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "lint": "oxlint src tests scripts",
     "prepack": "node scripts/check-manifest.mjs"
   },
   "dependencies": {
@@ -85,6 +87,8 @@
     "@deepseek-ai/schemastery": "^3.21.1-alpha.1",
     "@types/node": "^26.6.3",
     "@types/react": "~19.3.4",
+    "@vitest/coverage-v8": "^5.1.2",
+    "oxlint": "^1.100.0",
     "react": "^19.3.1",
     "semver": "^7.7.0",
     "tsdown": "^0.23.0",

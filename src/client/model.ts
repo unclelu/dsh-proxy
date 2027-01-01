@@ -160,7 +160,7 @@ export function providerRows(
 
 /**
  * A provider id a user may type (design G5/BUG-10): after trimming,
- * 1-64 chars, letters/digits/.​_- with no whitespace or control
+ * 1-64 chars, letters/digits/._- with no whitespace or control
  * characters; case is allowed (route matching stays exact).
  */
 export function isProviderId(text: string): boolean {

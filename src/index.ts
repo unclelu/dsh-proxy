@@ -25,7 +25,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { LiveConfig } from './config.ts'
-import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from './types.ts'
+import type { ProviderProxyConfig, ProxySettings } from './types.ts'
 import { acquireFetchRouter } from './fetch-router.ts'
 import { detectSystemProxy } from './system-proxy.ts'
 import { providerModelsRoute, statusRoute, type ModelCatalogService } from './status-route.ts'

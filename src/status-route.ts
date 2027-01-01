@@ -63,6 +63,7 @@ const MAX_BODY_BYTES = 16 * 1024
  * config keys, so the config-side id rules do not apply here.
  */
 function isUsableProviderId(value: unknown): value is string {
+  // eslint-disable-next-line no-control-regex -- intentional: reject control characters in provider ids
   return typeof value === 'string' && value.trim() !== '' && value.length <= 256 && !/[\u0000-\u001F\u007F]/.test(value)
 }
 
