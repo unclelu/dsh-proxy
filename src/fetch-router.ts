@@ -9,11 +9,11 @@
  * calls the original `fetch` untouched, so every other request keeps the
  * global route (the global layer, or the launcher's env-var policy).
  *
- * A routed request goes through this package's own undici `fetch`
- * (fallback branch, pending the CI Node 24 leg of the Task 4 spike):
- * the dispatcher comes from the host factory, and a global `Request`
- * is first repacked with the native constructor so no spec field is
- * dropped (BUG-06), then unpacked field by field for undici's fetch.
+ * A routed request goes through the native global `fetch` with the
+ * dispatcher passed in the init: the dispatcher comes from the host
+ * factory, and a global `Request` is first repacked with the native
+ * constructor so no spec field is dropped, then sent as-is. Node 26
+ * is the only supported runtime; there is no bundled fallback.
  *
  * The wrapper is process-wide and reference-counted, so a plugin reload or a
  * second instance never stacks wrappers or removes one still in use.
@@ -22,7 +22,6 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { RouteDispatcher } from './dispatcher-pool.ts'
 
 type Dispatcher = RouteDispatcher
-import { undici } from './undici.ts'
 
 const STATE_KEY = Symbol.for('dsh-proxy.fetch-router.v1')
 
@@ -68,7 +67,7 @@ function acquireState(): RouterState {
   const routed = function fetch(input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> {
     const scope = storage.getStore()
     if (scope === undefined) return original.call(globalThis, input, init)
-    return routedFetch(input, init, scope.dispatcher)
+    return routedFetch(original, input, init, scope.dispatcher)
   } as typeof fetch
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
@@ -97,33 +96,13 @@ export function repackRequest(input: Request, init?: RequestInit): Request {
   return new Request(input, merged as RequestInit)
 }
 
-/** Unpack every spec field of a (repacked) Request for undici's fetch. */
-function requestToInit(request: Request): RequestInit & { duplex?: string } {
-  return {
-    method: request.method,
-    headers: request.headers,
-    ...(request.body === null ? {} : { body: request.body, duplex: 'half' }),
-    redirect: request.redirect,
-    credentials: request.credentials,
-    mode: request.mode,
-    cache: request.cache,
-    referrer: request.referrer,
-    referrerPolicy: request.referrerPolicy,
-    integrity: request.integrity,
-    priority: (request as { priority?: "auto" | "high" | "low" }).priority,
-    keepalive: request.keepalive,
-    signal: request.signal,
-  }
-}
-
-/** Issue one request through `dispatcher` with this package's undici fetch. */
-async function routedFetch(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, dispatcher: Dispatcher): Promise<Response> {
-  const { fetch: undiciFetch } = undici()
+/** Issue one request through `dispatcher` with the native global fetch. */
+async function routedFetch(callFetch: typeof fetch, input: Parameters<typeof fetch>[0], init: RequestInit | undefined, dispatcher: Dispatcher): Promise<Response> {
   if (typeof Request !== 'undefined' && input instanceof Request) {
     const packed = repackRequest(input, init)
-    return await undiciFetch(packed.url, { ...requestToInit(packed), dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Response
+    return await callFetch(packed, { dispatcher } as RequestInit & { dispatcher: Dispatcher })
   }
-  return await undiciFetch(input as string | URL, { ...init, dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Response
+  return await callFetch(input as string | URL, { ...init, dispatcher } as RequestInit & { dispatcher: Dispatcher })
 }
 
 function scopedIterable<T>(storage: AsyncLocalStorage<Scope>, scope: Scope, factory: () => AsyncIterable<T>): AsyncIterable<T> {

@@ -10,11 +10,11 @@ export default defineConfig([
     outDir: 'lib',
     format: 'esm',
     platform: 'node',
-    target: 'node24',
+    target: 'node26',
     dts: true,
     clean: true,
     fixedExtension: false,
-    deps: { neverBundle: [/^@deepseek-ai\//, 'undici'] },
+    deps: { neverBundle: [/^@deepseek-ai\//] },
   },
   // Browser half: one self-contained file in the ModuleLoader format; React comes from the host.
   {

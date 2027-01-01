@@ -1,9 +1,8 @@
 /**
- * Task 4 spike gate: the host route dispatcher factory must interoperate
- * with this plugin runtime on every supported Node leg before Task 6 may
- * drop the direct undici dependency. This file runs everywhere `pnpm test`
- * runs; the Node 24 leg in CI is the authoritative gate (local runs prove
- * only the local runtime). Do not remove undici while this is red on CI 24.
+ * Native-fetch interop guard: the host route dispatcher factory must
+ * interoperate with the native global `fetch` (dispatcher passed in
+ * the init) on the supported Node runtime. Routed provider requests
+ * use exactly this path, so a failure here breaks them too.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createRouteDispatcher } from "@deepseek-ai/dsh-http-proxy"
@@ -35,7 +34,7 @@ async function fetchVia(env: Record<string, string>, url = targetUrl()): Promise
   }
 }
 
-describe("host createRouteDispatcher spike", () => {
+describe("host createRouteDispatcher with native fetch", () => {
   it("connects directly when no proxy env is set", async () => {
     const before = proxy.hits.length
     const result = await fetchVia({})

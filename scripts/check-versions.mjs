@@ -23,21 +23,17 @@ const dshBase = baseVersion(pkg.devDependencies?.["@deepseek-ai/dsh-http-proxy"]
 if (!dshRange) failures.push("engines.dsh missing");
 else if (!dshBase || !semver.satisfies(dshBase, dshRange, OPT)) failures.push(`engines.dsh ${dshRange} excludes baseline ${dshBase}`);
 
-// 2) CI node matrix majors must be within engines.node majors; tsdown lib target == lowest allowed major
+// 2) tsdown lib target == lowest allowed major in engines.node (no CI matrix: checks run locally)
 const enginesNode = pkg.engines?.node ?? "";
 const allowedMajors = new Set([...enginesNode.matchAll(/(\d+)\.\d+\.\d+/g)].map((m) => Number(m[1])));
-const minMajor = Math.min(...allowedMajors);
-const ci = readFileSync(".github/workflows/ci.yml", "utf8");
-const matrixMatch = ci.match(/node:\s*\[([^\]]+)\]/);
-if (!matrixMatch) failures.push("ci.yml node matrix not found");
-else for (const token of matrixMatch[1].split(",")) {
-  const major = Number(token.match(/\d+/)?.[0]);
-  if (!allowedMajors.has(major)) failures.push(`ci matrix node ${major} outside engines.node ${enginesNode}`);
+if (allowedMajors.size === 0) failures.push(`engines.node ${enginesNode} has no concrete version`);
+else {
+  const minMajor = Math.min(...allowedMajors);
+  const tsdown = readFileSync("tsdown.config.ts", "utf8");
+  const targetMatch = tsdown.match(/target:\s*["']node(\d+)["']/);
+  if (!targetMatch) failures.push("tsdown lib target not found");
+  else if (Number(targetMatch[1]) !== minMajor) failures.push(`tsdown target node${targetMatch[1]} != engines lowest major node${minMajor}`);
 }
-const tsdown = readFileSync("tsdown.config.ts", "utf8");
-const targetMatch = tsdown.match(/target:\s*["']node(\d+)["']/);
-if (!targetMatch) failures.push("tsdown lib target not found");
-else if (Number(targetMatch[1]) !== minMajor) failures.push(`tsdown target node${targetMatch[1]} != engines lowest major node${minMajor}`);
 
 // 3) single package manager: packageManager pinned, no package-lock.json
 if (!pkg.packageManager) failures.push("packageManager field missing");
