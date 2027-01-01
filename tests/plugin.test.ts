@@ -12,8 +12,8 @@ vi.mock('../src/provider-routes.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/provider-routes.ts')>()
   return {
     ...actual,
-    createRouteTable: (providers: Parameters<typeof actual.createRouteTable>[0]) => {
-      const result = actual.createRouteTable(providers)
+    createRouteTable: (providers: Parameters<typeof actual.createRouteTable>[0], pool: Parameters<typeof actual.createRouteTable>[1]) => {
+      const result = actual.createRouteTable(providers, pool)
       const originalClose = result.table.close.bind(result.table)
       result.table.close = async () => { closedTables.add(result.table); await originalClose() }
       createdTables.push(result.table)

@@ -9,15 +9,19 @@
  * calls the original `fetch` untouched, so every other request keeps the
  * global route (the global layer, or the launcher's env-var policy).
  *
- * A routed request goes through this package's own undici `fetch`: the
- * `fetch` built into Node 22 bundles an older undici that cannot drive a
- * dispatcher from undici 8 passed per request.
+ * A routed request goes through this package's own undici `fetch`
+ * (fallback branch, pending the CI Node 24 leg of the Task 4 spike):
+ * the dispatcher comes from the host factory, and a global `Request`
+ * is first repacked with the native constructor so no spec field is
+ * dropped (BUG-06), then unpacked field by field for undici's fetch.
  *
  * The wrapper is process-wide and reference-counted, so a plugin reload or a
  * second instance never stacks wrappers or removes one still in use.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { Dispatcher } from 'undici'
+import type { RouteDispatcher } from './dispatcher-pool.ts'
+
+type Dispatcher = RouteDispatcher
 import { undici } from './undici.ts'
 
 const STATE_KEY = Symbol.for('dsh-proxy.fetch-router.v1')
@@ -78,28 +82,45 @@ function acquireState(): RouterState {
 }
 
 /**
- * Issue one request through `dispatcher`. A global `Request` is unpacked
- * because undici's own `fetch` only recognizes its own Request class.
+ * Repack a global `Request` through the native constructor with the
+ * caller's `init` merged over it. The native constructor is the single
+ * source of truth for every spec field (credentials, keepalive, cache,
+ * mode, referrer, ...), so none can be dropped by a hand-copied field
+ * list (BUG-06). A streamed body needs `duplex: 'half'` to be cloneable.
  */
-async function routedFetch(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, dispatcher: Dispatcher): Promise<Response> {
-  let url: string | URL
-  let merged: RequestInit
-  if (typeof Request !== 'undefined' && input instanceof Request) {
-    url = input.url
-    merged = {
-      method: input.method,
-      headers: input.headers,
-      signal: input.signal,
-      redirect: input.redirect,
-      ...input.body === null ? {} : { body: input.body, duplex: 'half' },
-      ...init,
-    } as RequestInit
-  } else {
-    url = input as string | URL
-    merged = { ...init }
+export function repackRequest(input: Request, init?: RequestInit): Request {
+  const merged = { ...(init ?? {}) } as RequestInit & { duplex?: string }
+  const body = merged.body ?? input.body
+  if (body !== null && body !== undefined && merged.duplex === undefined) merged.duplex = 'half'
+  return new Request(input, merged as RequestInit)
+}
+
+/** Unpack every spec field of a (repacked) Request for undici's fetch. */
+function requestToInit(request: Request): RequestInit & { duplex?: string } {
+  return {
+    method: request.method,
+    headers: request.headers,
+    ...(request.body === null ? {} : { body: request.body, duplex: 'half' }),
+    redirect: request.redirect,
+    credentials: request.credentials,
+    mode: request.mode,
+    cache: request.cache,
+    referrer: request.referrer,
+    referrerPolicy: request.referrerPolicy,
+    integrity: request.integrity,
+    keepalive: request.keepalive,
+    signal: request.signal,
   }
+}
+
+/** Issue one request through `dispatcher` with this package's undici fetch. */
+async function routedFetch(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, dispatcher: Dispatcher): Promise<Response> {
   const { fetch: undiciFetch } = undici()
-  return await undiciFetch(url, { ...merged, dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Response
+  if (typeof Request !== 'undefined' && input instanceof Request) {
+    const packed = repackRequest(input, init)
+    return await undiciFetch(packed.url, { ...requestToInit(packed), dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Response
+  }
+  return await undiciFetch(input as string | URL, { ...init, dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Response
 }
 
 function scopedIterable<T>(storage: AsyncLocalStorage<Scope>, scope: Scope, factory: () => AsyncIterable<T>): AsyncIterable<T> {

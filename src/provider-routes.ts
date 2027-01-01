@@ -1,18 +1,20 @@
 /**
  * The per-provider route table: provider id → the dispatcher its model
  * requests use, plus one composite-key route per per-model exception
- * (`modelRouteKey(provider, modelId)`). Dispatchers are shared per proxy URL, and a replaced table is
- * closed gracefully (`close()`, not `destroy()`) so a stream already running
- * on it finishes. A dispatcher is only built when a request first asks for it,
- * so a table of routes nobody has used yet costs nothing at startup.
+ * (`modelRouteKey(provider, modelId)`). Dispatchers are owned by the
+ * shared DispatcherPool (one per proxy URL, design G4/D5), so a table
+ * only holds pool keys: replacing a table drops its references and the
+ * pool closes its dispatchers at plugin unload. A dispatcher is only
+ * built when a request first asks for it, so a table of routes nobody
+ * has used yet costs nothing at startup.
  */
-import type { Dispatcher } from 'undici'
-import { undici } from './undici.ts'
+import type { DispatcherPool, RouteDispatcher } from './dispatcher-pool.ts'
 import type { ProviderProxyConfig } from './types.ts'
 import { parseProxyUrl, redactProxyUrl } from './proxy-url.ts'
 
 export interface ProviderRoute {
-  readonly dispatcher: Dispatcher
+  /** The pooled dispatcher for this route; undefined when creation failed or the host factory is missing (caller falls back to the global route). */
+  getDispatcher(): Promise<RouteDispatcher | undefined>
   /** Credential-free description for logs and status. */
   readonly label: string
 }
@@ -34,24 +36,22 @@ export function modelRouteKey(provider: string, model: string): string {
 }
 
 /**
- * Build the dispatchers for every enabled provider entry and every enabled
+ * Build the routes for every enabled provider entry and every enabled
  * per-model exception (provider-level `enabled: false` does not disable them).
  * @param providers - the `providers` section.
+ * @param pool - the shared dispatcher pool dispatchers are drawn from.
  * @returns the table, plus one issue per entry that could not be used (it stays on the global route).
  */
-export function createRouteTable(providers: Readonly<Record<string, ProviderProxyConfig>>): { table: RouteTable; issues: RouteIssue[] } {
+export function createRouteTable(providers: Readonly<Record<string, ProviderProxyConfig>>, pool: DispatcherPool): { table: RouteTable; issues: RouteIssue[] } {
   const routes = new Map<string, ProviderRoute>()
-  const owned = new Map<string, { create: () => Dispatcher; made?: Dispatcher }>()
-  const route = (key: string, create: () => Dispatcher, label: string): ProviderRoute => {
-    let cell = owned.get(key)
-    if (cell === undefined) owned.set(key, cell = { create })
-    const shared = cell
-    return { get dispatcher() { return shared.made ??= shared.create() }, label }
-  }
+  const route = (poolKey: string, label: string): ProviderRoute => ({
+    label,
+    getDispatcher: () => pool.get(poolKey),
+  })
   const issues: RouteIssue[] = []
   const addRoute = (routeKey: string, cfg: { mode: string; url: string }, issue: { provider: string; model?: string }): void => {
     if (cfg.mode === 'direct') {
-      routes.set(routeKey, route('direct', () => new (undici().Agent)(), '直连'))
+      routes.set(routeKey, route('', '直连'))
       return
     }
     let url: URL
@@ -61,8 +61,7 @@ export function createRouteTable(providers: Readonly<Record<string, ProviderProx
       issues.push({ ...issue, message: (error as Error).message })
       return
     }
-    const key = url.href
-    routes.set(routeKey, route(key, () => new (undici().ProxyAgent)({ uri: key.replace(/\/$/, '') }), redactProxyUrl(url)))
+    routes.set(routeKey, route(url.href, redactProxyUrl(url)))
   }
   for (const [provider, entry] of Object.entries(providers)) {
     if (entry.enabled) addRoute(provider, entry, { provider })
@@ -71,11 +70,17 @@ export function createRouteTable(providers: Readonly<Record<string, ProviderProx
       addRoute(modelRouteKey(provider, modelId), model, { provider, model: modelId })
     }
   }
+  let closed = false
   return {
     table: {
       routes,
       async close() {
-        await Promise.allSettled([...owned.values()].map(cell => cell.made?.close()))
+        // Dispatchers belong to the pool; closing a table only drops
+        // its references. In-flight streams keep their pooled
+        // dispatcher until the pool closes at unload.
+        if (closed) return
+        closed = true
+        routes.clear()
       },
     },
     issues,

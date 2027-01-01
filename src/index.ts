@@ -40,6 +40,7 @@ import {
   type SystemInfoLike,
 } from './semantics.ts'
 import { createRouteTable, modelRouteKey, type RouteTable } from './provider-routes.ts'
+import { DispatcherPool } from './dispatcher-pool.ts'
 import { DisposableStack } from './disposable-stack.ts'
 
 export { Config } from './config.ts'
@@ -121,13 +122,14 @@ export function apply(context: Context, config: LiveConfig): void {
   // Keep the launch environment separate from proxy variables installed by this plugin.
   const launchEnv = { ...process.env }
   const detect = () => detectSystemProxy({ env: launchEnv })
+  const pool = new DispatcherPool({ warn: message => { logger.warn(message) } })
   const controller = new GlobalController({
     info: message => { logger.info(message) },
     warn: message => { logger.warn(message) },
   })
 
   // Provider routes: rebuilt on every change, read on every request.
-  let table: RouteTable = createRouteTable({}).table
+  let table: RouteTable = createRouteTable({}, pool).table
   const retired = new Map<ReturnType<typeof setTimeout>, RouteTable>()
   const stack = new DisposableStack()
   let lastProviders: Readonly<Record<string, ProviderProxyConfig>> | undefined
@@ -135,7 +137,7 @@ export function apply(context: Context, config: LiveConfig): void {
   const updateProviders = (providers: Readonly<Record<string, ProviderProxyConfig>>): void => {
     if (providers === lastProviders) return
     lastProviders = providers
-    const { table: next, issues } = createRouteTable(providers)
+    const { table: next, issues } = createRouteTable(providers, pool)
     for (const issue of issues) logger.warn(issue.model === undefined
       ? `提供商 ${issue.provider} 的代理未生效：${issue.message}`
       : `提供商 ${issue.provider} 模型 ${issue.model} 的代理未生效：${issue.message}`)
@@ -215,6 +217,7 @@ export function apply(context: Context, config: LiveConfig): void {
       await Promise.allSettled(pending.map(routeTable => routeTable.close()))
     })
     stack.register(() => controller.close())
+    stack.register(() => pool.close())
     stack.register(() => table.close())
     return async () => {
       stopped = true
@@ -239,7 +242,14 @@ export function apply(context: Context, config: LiveConfig): void {
           ? undefined
           : (options.model === undefined ? undefined : table.routes.get(modelRouteKey(options.provider, options.model)))
             ?? table.routes.get(options.provider)
-        return route === undefined ? next() : router.wrap(route.dispatcher, next)
+        if (route === undefined) return next()
+        // The waterfall expects an AsyncIterable synchronously; the
+        // pooled dispatcher resolves lazily on first pull.
+        const routed = async function* () {
+          const dispatcher = await route.getDispatcher()
+          yield* dispatcher === undefined ? next() : router.wrap(dispatcher, next)
+        }
+        return routed()
       }, { global: true })
 
       // "Fetch available models" on the Models page should use the same route.
@@ -251,7 +261,8 @@ export function apply(context: Context, config: LiveConfig): void {
         patched = function discoverModels(this: unknown, settingsNs, request, signal) {
           const route = request?.provider === undefined ? undefined : table.routes.get(request.provider)
           const call = () => original.call(this, settingsNs, request, signal)
-          return route === undefined ? call() : router.run(route.dispatcher, call)
+          if (route === undefined) return call()
+          return route.getDispatcher().then(dispatcher => dispatcher === undefined ? call() : router.run(dispatcher, call))
         }
         try {
           llm.discoverModels = patched

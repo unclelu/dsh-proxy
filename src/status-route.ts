@@ -1,4 +1,5 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingMessage } from 'node:http'
+import { createEndpoint } from './endpoint.ts'
 import { redactProxyUrl, redactUrlCredentials } from './proxy-url.ts'
 import type { SystemProxy } from './system-proxy.ts'
 
@@ -25,31 +26,25 @@ export function isLocalRequest(req: IncomingMessage): boolean {
 /**
  * Admission for the status bridge. Hosts that pass an authenticated peer as
  * the handler's third argument only reach the handler after authentication
- * (see `auth: 'required'` below), so peer requests need just the same-origin
- * check — this keeps LAN-bound GUIs (`dsh web --host <ip>`) working. Peers
- * are absent on older hosts and for unauthenticated callers; those keep the
- * loopback-only bridge checks.
+ * (see `auth: 'required'` in createEndpoint), so peer requests need just the
+ * same-origin check — this keeps LAN-bound GUIs (`dsh web --host <ip>`) working.
+ * Peers are absent on older hosts and for unauthenticated callers; those keep
+ * the loopback-only bridge checks.
  */
 export function isAllowedRequest(req: IncomingMessage, peer?: object): boolean {
   return peer ? isSameOriginRequest(req) : isLocalRequest(req)
 }
 
 export function statusRoute(detect: () => Promise<SystemProxy | null>) {
-  return {
-    kind: 'exact' as const,
+  return createEndpoint({
     path: STATUS_PATH,
-    auth: 'required' as const,
-    async handler(req: IncomingMessage, res: ServerResponse, peer?: object) {
-      const send = (status: number, body: unknown) => {
-        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify(body))
-      }
-      if (!isAllowedRequest(req, peer)) return send(403, { ok: false })
-      if (req.method !== 'POST') return send(405, { ok: false })
+    handler: async ctx => {
+      if (!isAllowedRequest(ctx.req, ctx.peer)) return ctx.result(403, { ok: false })
+      if (ctx.req.method !== 'POST') return ctx.result(405, { ok: false })
       const system = await detect()
-      send(200, { ok: true, value: { system: system ? { ...system, url: redactProxyUrl(new URL(system.url)) } : null } })
+      return ctx.ok({ system: system ? { ...system, url: redactProxyUrl(new URL(system.url)) } : null })
     },
-  }
+  })
 }
 
 export const PROVIDER_MODELS_PATH = '/api/dsh-proxy/provider-models'
@@ -61,62 +56,41 @@ export interface ModelCatalogService {
 
 const MAX_BODY_BYTES = 16 * 1024
 
-async function readBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = []
-  let total = 0
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    total += buf.length
-    if (total > MAX_BODY_BYTES) throw new Error('BODY_TOO_LARGE')
-    chunks.push(buf)
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
-
+/**
+ * Provider id admission for the models bridge, an intentionally loose
+ * caliber of its own: any non-blank string up to 256 chars without
+ * control characters. Provider ids are host-registered names, not
+ * config keys, so the config-side id rules do not apply here.
+ */
 function isUsableProviderId(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '' && value.length <= 256 && !/[\u0000-\u001F\u007F]/.test(value)
 }
 
 export function providerModelsRoute(getLlm: () => ModelCatalogService | undefined | null) {
-  return {
-    kind: 'exact' as const,
+  return createEndpoint({
     path: PROVIDER_MODELS_PATH,
-    auth: 'required' as const,
-    async handler(req: IncomingMessage, res: ServerResponse, peer?: object) {
-      const send = (status: number, body: unknown) => {
-        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(JSON.stringify(body))
-      }
-      const fail = (status: number, message: string) => send(status, { ok: false, error: { message } })
-      if (!isAllowedRequest(req, peer)) return fail(403, 'Forbidden')
-      if (req.method !== 'POST') return fail(405, 'Method Not Allowed')
-      let parsed: unknown
+    bodyLimit: MAX_BODY_BYTES,
+    handler: async ctx => {
+      if (!isAllowedRequest(ctx.req, ctx.peer)) return ctx.fail(403, 'Forbidden')
+      if (ctx.req.method !== 'POST') return ctx.fail(405, 'Method Not Allowed')
+      const provider = isObjectBody(ctx.body) ? ctx.body.provider : undefined
+      if (!isUsableProviderId(provider)) return ctx.fail(400, 'provider 无效')
+      const llm = getLlm()
+      const listModels = llm?.listModels
+      if (typeof listModels !== 'function') return ctx.fail(500, '模型目录服务不可用')
       try {
-        parsed = JSON.parse(await readBody(req))
-      } catch (error) {
-        return fail(400, error instanceof Error && error.message === 'BODY_TOO_LARGE' ? '请求体过大' : '请求体不是合法 JSON')
-      }
-      const provider = isObjectBody(parsed) ? parsed.provider : undefined
-      if (!isUsableProviderId(provider)) return fail(400, 'provider 无效')
-      try {
-        const llm = getLlm()
-        const listModels = llm?.listModels
-        if (typeof listModels !== 'function') return fail(500, '模型目录服务不可用')
         const models = await listModels.call(llm, provider)
-        send(200, {
-          ok: true,
-          value: {
-            models: models
-              .filter(item => typeof item?.id === 'string' && item.id !== '')
-              .map(item => ({ id: item.id, name: typeof item.name === 'string' && item.name !== '' ? item.name : item.id })),
-          },
+        return ctx.ok({
+          models: models
+            .filter(item => typeof item?.id === 'string' && item.id !== '')
+            .map(item => ({ id: item.id, name: typeof item.name === 'string' && item.name !== '' ? item.name : item.id })),
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        send(200, { ok: true, value: { models: [], error: redactUrlCredentials(message).slice(0, 256) || '模型目录拉取失败' } })
+        return ctx.ok({ models: [], error: redactUrlCredentials(message).slice(0, 256) || '模型目录拉取失败' })
       }
     },
-  }
+  })
 }
 
 function isObjectBody(value: unknown): value is Record<string, unknown> {
