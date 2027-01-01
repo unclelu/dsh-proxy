@@ -127,7 +127,7 @@ Full project audit (structure, security, dependencies, bugs — 2027-01-01): [do
 
 - **engines.dsh upper bound tightened**: `^0.4.0-rc.1 || ^0.4.1-alpha.1` admits only DSH < 0.5.0. When DSH 0.5.0 ships, this plugin needs a new release to widen the range; older DSH versions keep working.
 - **One-way config migration**: the settings page now writes canonical mode values (`follow-global` / `global-url` / `direct` / `system`). Downgrading to a pre-0.5.0 build with such a config file makes the old Schema throw a `ValidationError` (unknown enum value); remove or reset those entries before downgrading.
-- **Node 24**: 0.5.0 keeps the bundled-undici fallback. Whether the direct undici dependency can be dropped rests on the CI Node 24 leg of the dispatcher spike test, not on local runs.
+- **Node 24**: 0.5.0 keeps the bundled-undici fallback for hosts running on Node 24, where the native `fetch` + dispatcher path has not been verified. This fork is developed and checked locally on Node 26 only.
 
 ## License
 

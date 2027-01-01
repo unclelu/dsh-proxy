@@ -127,7 +127,7 @@ pnpm run build   # 生成 lib/ 与 client/（需提交）
 
 - **engines.dsh 上界收紧**：`^0.4.0-rc.1 || ^0.4.1-alpha.1` 只允许 DSH < 0.5.0；DSH 0.5.0 发布后需本插件新版本放宽范围，旧版 DSH 不受影响。
 - **配置单向迁移**：设置页保存只写规范模式值（`follow-global` / `global-url` / `direct` / `system`）；降级到 0.5.0 之前的版本时，旧 Schema 读到这些值会抛 `ValidationError`，降级前需先删除或重置相关条目。
-- **Node 24**：0.5.0 保留包自带 undici 回退；能否删除直接 undici 依赖以 CI 的 Node 24 腿 spike 测试结果为准，不以本地运行结果为准。
+- **Node 24**：0.5.0 保留包自带 undici 回退，供运行在 Node 24 的宿主使用（该版本上原生 `fetch`＋dispatcher 路径尚未验证）。本二开版仅在本机 Node 26 上开发与检查。
 
 ## 许可证
 
