@@ -8,7 +8,7 @@
  */
 import type { Dispatcher } from 'undici'
 import { undici } from './undici.ts'
-import type { ProviderProxyConfig } from './config.ts'
+import type { ProviderProxyConfig } from './types.ts'
 import { parseProxyUrl, redactProxyUrl } from './proxy-url.ts'
 
 export interface ProviderRoute {

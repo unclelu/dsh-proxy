@@ -9,7 +9,7 @@
  * installs stack and each disposer restores the layer beneath it, so this
  * layer always disposes the previous install before making the next one.
  */
-import type { GlobalProxyConfig } from './config.ts'
+import type { GlobalProxyConfig } from './types.ts'
 import { detectSystemProxy, type SystemProxy } from './system-proxy.ts'
 import { parseProxyUrl, redactProxyUrl } from './proxy-url.ts'
 

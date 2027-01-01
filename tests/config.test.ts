@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { Config } from '../src/config.ts'
+import type { Config as ConfigValues, GlobalProxyConfig, ProviderProxyConfig } from '../src/types.ts'
 
 describe('Config', () => {
   it('fills defaults and exposes live references', () => {
@@ -38,6 +39,12 @@ describe('Config', () => {
   it('marks only the outer sections volatile', () => {
     const serialized = JSON.stringify(Config.toJSON())
     expect(serialized.match(/"volatile":true/g) ?? []).toHaveLength(2)
+  })
+
+  it('exposes explicit public types instead of any (S-05)', () => {
+    expectTypeOf<ConfigValues>().toMatchTypeOf<{ global: GlobalProxyConfig; providers: Record<string, ProviderProxyConfig> }>()
+    expectTypeOf<ConfigValues>().not.toBeAny()
+    expectTypeOf(Config).not.toBeAny()
   })
 
   it('serializes its schema for the Settings page with the volatile marker', () => {

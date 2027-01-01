@@ -32,6 +32,8 @@
   "files": [
     "locale/*.json",
     "assets/icon.svg",
+    "assets/settings-network-proxy.png",
+    "assets/settings-network-proxy.zh.png",
     "lib",
     "client",
     "cordis.patch.yml",
@@ -61,7 +63,8 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "node scripts/check-manifest.mjs"
   },
   "dependencies": {
     "undici": "^8.14.1"

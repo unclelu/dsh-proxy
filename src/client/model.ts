@@ -3,7 +3,7 @@
  * section and what the form edits, validating it, and joining the provider
  * directory. Pure, so it is unit-tested without a browser.
  */
-import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from '../config.ts'
+import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from '../types.ts'
 import { parseProxyUrl } from '../proxy-url.ts'
 
 export type ProviderChoice = 'global' | 'proxy' | 'direct' | 'system'

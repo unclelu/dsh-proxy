@@ -24,7 +24,8 @@
  * @module @copylee/dsh-proxy
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { Config, type ModelProxyConfig, type ProviderProxyConfig, type ProxySettings } from './config.ts'
+import type { LiveConfig } from './config.ts'
+import type { ModelProxyConfig, ProviderProxyConfig, ProxySettings } from './types.ts'
 import { acquireFetchRouter } from './fetch-router.ts'
 import { detectSystemProxy } from './system-proxy.ts'
 import { providerModelsRoute, statusRoute, type ModelCatalogService } from './status-route.ts'
@@ -32,7 +33,7 @@ import { GlobalProxyLayer } from './global.ts'
 import { createRouteTable, modelRouteKey, type RouteTable } from './provider-routes.ts'
 
 export { Config } from './config.ts'
-export type { GlobalProxyConfig, ModelProxyConfig, ProviderProxyConfig, ProxySettings } from './config.ts'
+export type { GlobalConfig, GlobalProxyConfig, ModelException, ModelProxyConfig, ProviderConfig, ProviderProxyConfig, ProxySettings } from './types.ts'
 export { parseProxyUrl, redactProxyUrl, ProxyUrlError } from './proxy-url.ts'
 
 export const name = '@copylee/dsh-proxy'
@@ -60,7 +61,7 @@ interface ProxyContext {
 }
 
 /** Read both live references once, for one reconciliation. */
-function snapshot(config: Config): ProxySettings {
+function snapshot(config: LiveConfig): ProxySettings {
   return {
     global: config.global.get() ?? { enabled: false, url: '', noProxy: [] },
     providers: config.providers.get() ?? {},
@@ -122,7 +123,7 @@ function resolveGlobalProxyUrls(providers: Readonly<Record<string, ProviderProxy
   return changed ? resolved : providers
 }
 
-export function apply(context: Context, config: Config): void {
+export function apply(context: Context, config: LiveConfig): void {
   const ctx = context as unknown as ProxyContext
   const logger = ctx.logger('dsh-proxy')
   // Keep the launch environment separate from proxy variables installed by this plugin.
