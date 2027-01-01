@@ -68,6 +68,7 @@ export function installAccent(): () => void {
   window.addEventListener(EVENT, paint)
   window.addEventListener('storage', paint)
   return () => {
+    document.removeEventListener('DOMContentLoaded', paint)
     window.removeEventListener(EVENT, paint)
     window.removeEventListener('storage', paint)
   }

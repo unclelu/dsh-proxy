@@ -1,9 +1,26 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { apply, Config } from '../src/index.ts'
 import {
   adapterStream, collect, fakeContext, liveConfig, startProxy, startTarget, tick,
   type FakeProxy, type Target,
 } from './helpers.ts'
+
+// BUG-03 tracking: wrap every created route table so tests can assert close() calls.
+const createdTables: import('../src/provider-routes.ts').RouteTable[] = []
+const closedTables = new Set<import('../src/provider-routes.ts').RouteTable>()
+vi.mock('../src/provider-routes.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/provider-routes.ts')>()
+  return {
+    ...actual,
+    createRouteTable: (providers: Parameters<typeof actual.createRouteTable>[0]) => {
+      const result = actual.createRouteTable(providers)
+      const originalClose = result.table.close.bind(result.table)
+      result.table.close = async () => { closedTables.add(result.table); await originalClose() }
+      createdTables.push(result.table)
+      return result
+    },
+  }
+})
 
 let target: Target
 let globalProxy: FakeProxy
@@ -239,3 +256,24 @@ it('routes a model-level system exception independently of the provider mode', a
     else process.env.HTTPS_PROXY = before
   }
 })
+
+  it("BUG-03: unload force-closes retired route tables instead of leaking them", async () => {
+    const ctx = fakeContext()
+    const before = createdTables.length
+    const live = liveConfig({
+      global: { enabled: true, url: globalProxy.url, noProxy: [] },
+      providers: { anthropic: { enabled: true, mode: 'proxy', url: '' } },
+    })
+    apply(ctx, live.config)
+    await tick()
+    await collect(ctx.stream({ provider: 'anthropic' }, adapterStream('http://api.anthropic.test/first')))
+    expect(globalProxy.hits).toContain('api.anthropic.test')
+    live.set({ providers: {} })
+    ctx.emit('loader/volatile-update', [['providers']])
+    await tick()
+    await ctx.dispose()
+    // before: initial empty table; before+1: anthropic table A, retired by the edit above.
+    const retiredA = createdTables[before + 1]
+    expect(retiredA).toBeDefined()
+    expect(closedTables.has(retiredA!)).toBe(true)
+  })

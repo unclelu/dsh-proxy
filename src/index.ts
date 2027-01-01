@@ -31,6 +31,7 @@ import { detectSystemProxy } from './system-proxy.ts'
 import { providerModelsRoute, statusRoute, type ModelCatalogService } from './status-route.ts'
 import { GlobalProxyLayer } from './global.ts'
 import { createRouteTable, modelRouteKey, type RouteTable } from './provider-routes.ts'
+import { DisposableStack } from './disposable-stack.ts'
 
 export { Config } from './config.ts'
 export type { GlobalConfig, GlobalProxyConfig, ModelException, ModelProxyConfig, ProviderConfig, ProviderProxyConfig, ProxySettings } from './types.ts'
@@ -137,7 +138,8 @@ export function apply(context: Context, config: LiveConfig): void {
 
   // Provider routes: rebuilt on every change, read on every request.
   let table: RouteTable = createRouteTable({}).table
-  const retired = new Set<ReturnType<typeof setTimeout>>()
+  const retired = new Map<ReturnType<typeof setTimeout>, RouteTable>()
+  const stack = new DisposableStack()
   let lastProviders: Readonly<Record<string, ProviderProxyConfig>> | undefined
 
   const updateProviders = (providers: Readonly<Record<string, ProviderProxyConfig>>): void => {
@@ -158,7 +160,7 @@ export function apply(context: Context, config: LiveConfig): void {
       void previous.close()
     }, RETIRED_ROUTE_GRACE_MS)
     timer.unref?.()
-    retired.add(timer)
+    retired.set(timer, previous)
   }
 
   let generation = 0
@@ -191,13 +193,20 @@ export function apply(context: Context, config: LiveConfig): void {
     const stop = ctx.on('loader/volatile-update', () => { reconcile() })
     const poll = setInterval(() => { const providers = snapshot(config).providers; if (snapshot(config).global.mode === 'system' || needsSystemProxy(providers)) reconcile() }, 30_000)
     poll.unref?.()
+    stack.register(() => stop())
+    stack.register(() => clearInterval(poll))
+    // BUG-03: force-close retired tables on unload instead of only clearing their timers.
+    stack.register(async () => {
+      const pending = [...retired.values()]
+      for (const timer of retired.keys()) clearTimeout(timer)
+      retired.clear()
+      await Promise.allSettled(pending.map(routeTable => routeTable.close()))
+    })
+    stack.register(() => global.close())
+    stack.register(() => table.close())
     return async () => {
       stopped = true
-      stop()
-      clearInterval(poll)
-      for (const timer of retired) clearTimeout(timer)
-      retired.clear()
-      await Promise.allSettled([global.close(), table.close()])
+      await stack.dispose()
     }
   }, 'dsh-proxy: routes')
 
